@@ -1,0 +1,404 @@
+# Hypotheses for ablate.py. Each runs [base].flags + its own flags for the same token budget, then gets scored on
+# fixed held-out windows (mix-weighted bits/char, lower is better). Write the prediction BEFORE the run.
+# Background and sources: RESEARCH.md. Add new hypotheses at the end; `ablate.py run` only runs what's not done.
+
+[base]
+# tiny model (4 layers x 256, ctx 128) on data-v3 with the v3 stream mix: 1200 iters x 4096 tokens = 4.9M tokens,
+# ~8-10 min per run on an M1. No dropout: every run sees < 1 epoch (modern small-model practice; tested below).
+flags = "--data data-v3 --preset tiny --max-iters 1200 --warmup 100 --eval-every 1200 --eval-iters 10 --dropout 0.0 --mix chat=0.40,code=0.10,history=0.12,godot=0.08,rust=0.08,lean=0.08,docs=0.09,c=0.05"
+
+# ---------------------------------------------------------------- calibration
+[[experiment]]
+name = "baseline"
+seeds = 3
+hypothesis = "Reference point; the spread over 3 seeds is the noise band."
+prediction = "—"
+
+[[experiment]]
+name = "2x_tokens"
+flags = "--max-iters 2400"
+hypothesis = "Exchange rate: what doubling compute/data buys at this scale, so other gains can be read as effective compute multipliers."
+prediction = "better, by more than any single trick below"
+
+[[experiment]]
+name = "dropout_0.1"
+flags = "--dropout 0.1"
+hypothesis = "At < 1 epoch there is nothing to overfit; dropout only slows learning (our big runs still use 0.1)."
+prediction = "worse"
+
+# ---------------------------------------------------------------- optimizers (tune AdamW first: Wen et al. 2025)
+[[experiment]]
+name = "adamw_lr2e-3"
+flags = "--lr 2e-3 --min-lr 2e-4"
+hypothesis = "The default 1e-3 may not be AdamW's best LR at this size; a tuned AdamW is the fair baseline for Muon/Lion."
+prediction = "within noise or better"
+
+[[experiment]]
+name = "adamw_lr5e-4"
+flags = "--lr 5e-4 --min-lr 5e-5"
+hypothesis = "Lower LR side of the sweep."
+prediction = "worse (short budgets favour higher LR)"
+
+[[experiment]]
+name = "muon"
+flags = "--optimizer muon"
+hypothesis = "Orthogonalized updates for weight matrices: ~1.3x over tuned AdamW below 0.5B (Wen et al.), 1.4-1.7x at 51M (2026)."
+prediction = "better than the best AdamW"
+
+[[experiment]]
+name = "muon_lr0.04"
+flags = "--optimizer muon --muon-lr 0.04"
+hypothesis = "Muon LR sweep (high)."
+prediction = "within noise of muon"
+
+[[experiment]]
+name = "muon_lr0.01"
+flags = "--optimizer muon --muon-lr 0.01"
+hypothesis = "Muon LR sweep (low)."
+prediction = "within noise of muon or worse"
+
+[[experiment]]
+name = "lion"
+flags = "--optimizer lion --lr 3e-4 --min-lr 3e-5 --weight-decay 0.3"
+hypothesis = "Lion (sign momentum, half of AdamW's state) roughly matches AdamW; its draw is memory, not quality."
+prediction = "within noise"
+
+# ---------------------------------------------------------------- architecture (nanochat / modded-nanogpt)
+[[experiment]]
+name = "qk_norm"
+flags = "--qk-norm"
+hypothesis = "Normalizing q and k stabilizes attention; alone at the default LR it changes little."
+prediction = "within noise"
+
+[[experiment]]
+name = "qk_norm_lr3e-3"
+flags = "--qk-norm --lr 3e-3 --min-lr 3e-4"
+hypothesis = "QK-norm's payoff is that it allows a higher LR without instability."
+prediction = "better"
+
+[[experiment]]
+name = "relu2"
+flags = "--mlp relu2"
+hypothesis = "ReLU^2 MLP (speedrun, nanochat) beats GELU at small scale."
+prediction = "better (small)"
+
+[[experiment]]
+name = "softcap15"
+flags = "--softcap 15"
+hypothesis = "Soft-capping logits at 15 prevents overconfident spikes; helps more in long runs than short ones."
+prediction = "within noise"
+
+[[experiment]]
+name = "untie"
+flags = "--untie"
+hypothesis = "nanochat unties embedding and output head, but our 16k-vocab embedding is ~half the tiny model; untying adds 4M params that see few updates in 5M tokens."
+prediction = "within noise or worse"
+
+[[experiment]]
+name = "wsd"
+flags = "--schedule wsd --warmdown 0.65"
+hypothesis = "Warmup-stable-decay ends about where cosine does (MiniCPM); its value is that runs can be extended and branched."
+prediction = "within noise"
+
+[[experiment]]
+name = "nanochat_stack"
+flags = "--qk-norm --mlp relu2 --softcap 15 --schedule wsd --lr 2e-3 --min-lr 2e-4"
+hypothesis = "The nanochat block details stack (Karpathy: autoresearch changes were additive)."
+prediction = "better than any single change"
+
+[[experiment]]
+name = "nanochat_stack_muon"
+flags = "--qk-norm --mlp relu2 --softcap 15 --schedule wsd --lr 2e-3 --min-lr 2e-4 --optimizer muon"
+hypothesis = "Stack + Muon: the nanochat/speedrun recipe as a whole."
+prediction = "best overall"
+
+# ---------------------------------------------------------------- multi-token prediction
+[[experiment]]
+name = "mtp1"
+flags = "--mtp 1 --mtp-weight 0.3"
+hypothesis = "Predicting t+2 as an auxiliary loss (DeepSeek-V3 style) hurts small models' next-token loss (Gloeckle et al. 2024; KORMo dropped it at 1B)."
+prediction = "worse"
+
+[[experiment]]
+name = "mtp1_w0.1"
+flags = "--mtp 1 --mtp-weight 0.1"
+hypothesis = "A lighter auxiliary weight limits the harm."
+prediction = "within noise"
+
+[[experiment]]
+name = "mtp2"
+flags = "--mtp 2 --mtp-weight 0.3"
+hypothesis = "Two extra tokens hurt more than one at this size."
+prediction = "worse than mtp1"
+
+# ---------------------------------------------------------------- quantization-aware training (also: every run reports int8/int4 PTQ)
+[[experiment]]
+name = "qat8"
+flags = "--qat-bits 8"
+hypothesis = "int8 rounding is nearly lossless already, so 8-bit QAT costs and gains ~nothing."
+prediction = "within noise; int8 ≈ fp32"
+
+[[experiment]]
+name = "qat4"
+flags = "--qat-bits 4"
+hypothesis = "4-bit QAT from the start: slightly worse at full precision, much better than the baseline once both are rounded to int4."
+prediction = "fp32 slightly worse; int4 much better than baseline int4"
+
+[[experiment]]
+name = "qat4_late"
+flags = "--qat-bits 4 --qat-start 0.8"
+hypothesis = "Turning QAT on for only the last 20% recovers most of the int4 gap at almost no full-precision cost (schedule x bit-width, sub-100M QAT study 2026)."
+prediction = "fp32 within noise; int4 close to qat4"
+
+[[experiment]]
+name = "qat3_late"
+flags = "--qat-bits 3 --qat-start 0.7"
+hypothesis = "ParetoQ finds 2-3 bit roughly as good as 4-bit with QAT: test 3-bit at this scale."
+prediction = "int4 column n/a; fp32 within noise"
+
+# ================================================================ batch 2: ideas mined from parameter-golf, slowrun,
+# modded-nanogpt and autoresearch-mlx (see recipebook/features.toml for sources). `feature` links to that list.
+
+[[experiment]]
+name = "qk_gain5"
+feature = "qk-gain"
+flags = "--qk-norm --qk-gain 5"
+hypothesis = "QK-norm plus a learnable per-head q gain initialised at 5 sharpens attention; in almost every top parameter-golf entry."
+prediction = "better than qk_norm alone"
+
+[[experiment]]
+name = "leaky_relu2"
+feature = "leaky-relu2"
+flags = "--mlp leaky_relu2"
+hypothesis = "LeakyReLU(0.5)^2 keeps ReLU^2's sharpness but passes gradient for negatives (parameter-golf record 1.1194)."
+prediction = "better than relu2"
+
+[[experiment]]
+name = "mlp3x"
+feature = "mlp-3x"
+flags = "--mlp-mult 3"
+hypothesis = "A 3x MLP gives up little quality for fewer params and faster steps (parameter-golf; autoresearch-mlx M4 Max winners)."
+prediction = "within noise (fewer params)"
+
+[[experiment]]
+name = "parallel_residual"
+feature = "parallel-residuals"
+flags = "--parallel-residual"
+hypothesis = "Attention and MLP reading the same input (parallel residual lanes) is as good and cheaper (parameter-golf top stacks)."
+prediction = "within noise"
+
+[[experiment]]
+name = "recur_1-2x2"
+feature = "depth-recurrence"
+flags = "--recur 1-2x2"
+hypothesis = "Running the middle layers twice adds depth without parameters (parameter-golf loops 4-5; slowrun recurrence)."
+prediction = "better per parameter, slower per step"
+
+[[experiment]]
+name = "ema"
+feature = "ema-weights"
+flags = "--ema 0.995"
+hypothesis = "An EMA of the weights is a cheap ensemble along the trajectory (slowrun record 11, parameter-golf)."
+prediction = "better"
+
+[[experiment]]
+name = "doc_aligned"
+feature = "doc-aligned-windows"
+flags = "--doc-aligned"
+hypothesis = "Starting windows at document boundaries (modded-nanogpt record 26) means less context spent on a cut-off previous doc."
+prediction = "within noise or better"
+
+# ---- data-limited regime: --train-cap 300000 keeps ~300k tokens per stream, so chat is seen ~6x in 1200 steps.
+# This is the regime of the personal data (finite, many epochs). Slowrun: heavy regularization wins here.
+[[experiment]]
+name = "limited_base"
+feature = "data-limited-regime"
+seeds = 3
+flags = "--train-cap 300000"
+hypothesis = "Reference for the data-limited group (each run in the group is compared to this, same seed)."
+prediction = "—"
+
+[[experiment]]
+name = "limited_dropout0.1"
+feature = "regularize-when-data-limited"
+compare = "limited_base"
+flags = "--train-cap 300000 --dropout 0.1"
+hypothesis = "With repeated data, dropout helps (slowrun baseline uses 0.1) - the opposite of the one-pass result."
+prediction = "better"
+
+[[experiment]]
+name = "limited_wd0.8"
+feature = "regularize-when-data-limited"
+compare = "limited_base"
+flags = "--train-cap 300000 --weight-decay 0.8"
+hypothesis = "Very heavy weight decay is the slowrun tiny-track setting (0.8)."
+prediction = "better"
+
+[[experiment]]
+name = "limited_mtp1"
+feature = "mtp"
+compare = "limited_base"
+flags = "--train-cap 300000 --mtp 1 --mtp-weight 0.3"
+hypothesis = "MTP hurt in one-pass small-model studies but helped in slowrun's data-limited regime: an extra target per token as regularizer."
+prediction = "within noise or better"
+
+[[experiment]]
+name = "limited_ema"
+feature = "ema-weights"
+compare = "limited_base"
+flags = "--train-cap 300000 --ema 0.995"
+hypothesis = "Weight averaging matters most when the model starts to overfit repeated data."
+prediction = "better"
+
+# ================================================================ batch 3: separate "higher LR" from "better method"
+# Batch 1 showed AdamW at lr 5e-4 is +0.155 worse than 1e-3, so the 1e-3 baseline is likely under-tuned for this short
+# budget, and Muon (-0.27) / qk_norm_lr3e-3 (-0.16) / Lion (-0.11) may be partly "effective LR". Wen et al. 2025 warn
+# exactly about this. These isolate it.
+
+[[experiment]]
+name = "adamw_lr3e-3"
+feature = "adamw-lr-sweep"
+flags = "--lr 3e-3 --min-lr 3e-4"
+hypothesis = "Most of qk_norm_lr3e-3's gain is the LR, not QK-norm."
+prediction = "better than baseline, close to qk_norm_lr3e-3"
+
+[[experiment]]
+name = "adamw_lr5e-3"
+feature = "adamw-lr-sweep"
+flags = "--lr 5e-3 --min-lr 5e-4"
+hypothesis = "AdamW keeps improving with LR until it destabilizes; without QK-norm 5e-3 may start to diverge."
+prediction = "about as good as 3e-3, or unstable"
+
+[[experiment]]
+name = "adamw_lr1e-2"
+feature = "adamw-lr-sweep"
+flags = "--lr 1e-2 --min-lr 1e-3"
+hypothesis = "Upper end of the sweep: where does AdamW break?"
+prediction = "worse (unstable)"
+
+[[experiment]]
+name = "qk_norm_lr5e-3"
+feature = "qk-norm"
+flags = "--qk-norm --lr 5e-3 --min-lr 5e-4"
+hypothesis = "QK-norm's real value is stability at LRs where plain AdamW breaks."
+prediction = "better than adamw_lr5e-3"
+
+[[experiment]]
+name = "muon_lr0.08"
+feature = "muon"
+flags = "--optimizer muon --muon-lr 0.08"
+hypothesis = "Muon LR sweep continues upward: is 0.04 the peak?"
+prediction = "within noise of muon_lr0.04 or worse"
+
+[[experiment]]
+name = "muon_adamlr3e-3"
+feature = "muon"
+flags = "--optimizer muon --muon-lr 0.04 --lr 3e-3 --min-lr 3e-4"
+hypothesis = "Fair comparison: Muon's AdamW-handled params (embeddings, norms) also get the better LR."
+prediction = "a little better than muon_lr0.04"
+
+# ================================================================ batch 4: from the Haiku idea sweep (predictions are the agents')
+[[experiment]]
+name = "batch16_2x_steps"
+feature = "batch-halving"
+flags = "--batch-size 16 --max-iters 2400"
+hypothesis = "Same 4.9M tokens, twice the optimizer steps; 4096 tokens/step is above critical batch for 7M."
+prediction = "better by 0.02-0.06"
+
+[[experiment]]
+name = "batch16_2x_steps_sqrtlr"
+feature = "batch-halving"
+flags = "--batch-size 16 --max-iters 2400 --lr 7e-4 --min-lr 7e-5"
+hypothesis = "Same with LR scaled by sqrt(1/2) (nanochat's rule), so batch isn't confounded with LR."
+prediction = "within noise of batch16_2x_steps or better"
+
+[[experiment]]
+name = "wd_0"
+feature = "wd-sweep"
+flags = "--weight-decay 0.0"
+hypothesis = "At lr 1e-3 decay shrinks weights ~11% over the run: nearly inert."
+prediction = "within noise"
+
+[[experiment]]
+name = "wd_1.0"
+feature = "wd-sweep"
+flags = "--weight-decay 1.0"
+hypothesis = "Heavy decay as regularizer even in one pass."
+prediction = "worse or within noise"
+
+[[experiment]]
+name = "wsd_warmdown0.8"
+feature = "wsd"
+flags = "--schedule wsd --warmdown 0.8"
+hypothesis = "A longer linear cooldown gives a better endpoint at a fixed step count."
+prediction = "better than wsd (0.65) or within noise"
+
+[[experiment]]
+name = "emb_lr10"
+feature = "emb-lr"
+flags = "--emb-lr-mult 10"
+hypothesis = "The tied embedding is 57% of the tiny model and under-trained at the matrix LR (nanochat: embedding LR >> matrix LR)."
+prediction = "better, possibly the largest single gain"
+
+[[experiment]]
+name = "emb_lr30"
+feature = "emb-lr"
+flags = "--emb-lr-mult 30"
+hypothesis = "Embedding LR sweep, high end."
+prediction = "within noise of emb_lr10 or worse"
+
+[[experiment]]
+name = "factored_embed128"
+feature = "factored-embed"
+flags = "--embed-bottleneck 128"
+hypothesis = "A 128-wide factored embedding saves ~2M of 7.3M params with little loss."
+prediction = "within noise or slightly worse at 28% fewer params"
+
+[[experiment]]
+name = "factored_embed128_mlp6"
+feature = "factored-embed"
+flags = "--embed-bottleneck 128 --mlp-mult 6"
+hypothesis = "Spend the saved embedding params on MLP width."
+prediction = "better than baseline at similar params"
+
+[[experiment]]
+name = "backout"
+feature = "backout"
+flags = "--backout"
+hypothesis = "Removing mid-layer low-level features helps the head."
+prediction = "neutral to slightly better"
+
+[[experiment]]
+name = "ln_scale"
+feature = "ln-scale"
+flags = "--ln-scale"
+hypothesis = "Depth-damped norms stabilize training."
+prediction = "neutral to slightly better"
+
+[[experiment]]
+name = "embed_norm"
+feature = "embed-norm"
+flags = "--embed-norm"
+hypothesis = "A consistent input scale helps early steps."
+prediction = "neutral"
+
+[[experiment]]
+name = "z_loss"
+feature = "z-loss"
+flags = "--z-loss 1e-4"
+hypothesis = "Cheap logit-norm penalty."
+prediction = "neutral"
+
+[[experiment]]
+name = "mask_tool_output"
+feature = "role-weights"
+flags = "--role-weights tool_result=0"
+hypothesis = "The agent never generates tool output; spending capacity predicting file dumps wastes it. Judge on the agent-only column."
+prediction = "agent-only better; overall score worse (it no longer learns tool output)"
+
+[[experiment]]
+name = "weight_own_turns"
+feature = "role-weights"
+flags = "--role-weights user=2,assistant=2,tool_call=2,tool_result=0.3"
+hypothesis = "Up-weight what the agent writes, down-weight tool output."
+prediction = "agent-only better; small cost on code streams"

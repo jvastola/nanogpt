@@ -1,0 +1,32 @@
+# Recipebook
+
+Everything needed to keep improving the small models on the training Mac (the Air), by measured A/B tests.
+
+| file | what |
+|---|---|
+| [program.md](program.md) | **the loop**: rules + steps for an agent (or you) to follow |
+| [features.toml](features.toml) | **the idea list**: 52 features mined from nanochat, modded-nanogpt, parameter-golf, slowrun, autoresearch-mlx and papers, each with source, cost, flag and status |
+| [../experiments.toml](../experiments.toml) | the A/B queue: hypotheses with predictions, run by `ablate.py` |
+| [../ablations/REPORT.md](../ablations) | results: scores, verdicts vs noise, paired-seed stats (generated) |
+| [REFERENCES.md](REFERENCES.md) | where to look in `~/corpora/reference` (20+ repos, 30 papers) |
+| [BENCHMARKS.md](BENCHMARKS.md) | PyTorch-MPS vs MLX, external references, model-quality evals |
+| `../RESEARCH.md`, `../PRIOR_ART.md` | background: techniques ranked for our setup; who else does this |
+
+## Quick start on the Air
+```bash
+cd ~/nanogpt-chat
+./jobq.sh list                         # what's queued / running / done (also on the dashboard)
+uv run python ablate.py report         # current results
+cat recipebook/program.md              # then follow the loop
+```
+From the main Mac: `./remote.sh queue add "<cmd>"`, `./remote.sh queue list`, `./remote.sh pull-dir ablations`,
+dashboard at http://127.0.0.1:8765 (`./remote.sh dashboard`).
+
+## Letting an agent run the loop on the Air (optional)
+Claude Code isn't installed on the Air yet. To set it up (needs you, once, for the login):
+```bash
+ssh air        # or sit at the Air
+npm install -g @anthropic-ai/claude-code && claude      # log in when it asks
+cd ~/nanogpt-chat && claude "read recipebook/program.md and run one iteration of the loop"
+```
+Keep the agent on the rules in program.md: flags default off, prediction before running, confirm with seeds.

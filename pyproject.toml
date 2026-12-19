@@ -1,0 +1,43 @@
+[project]
+name = "nanogpt-chat"
+version = "0.1.0"
+description = "Tiny GPT trained from scratch on your own LLM conversations, on Apple Silicon (MPS)"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "torch>=2.4",
+    "tokenizers>=0.20",
+    "numpy>=1.26",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+evals = [
+    "lm-eval[ifeval]>=0.4.8",
+    "mlx-lm>=0.32",
+]
+finetune = [
+    "accelerate>=1.10",
+    "datasets>=3",
+    "peft>=0.17",
+    "transformers>=4.57",
+    "trl>=0.24",
+]
+# option: LoRA fine-tune a pretrained model on the same data with Apple MLX (see lora/README.md)
+lora = ["mlx-lm>=0.20"]
+multimodal = [
+    "mlx-audio>=0.6.9",
+    "mlx-vlm>=0.8.1",
+    "mlx-whisper>=0.4.3",
+    "parakeet-mlx>=0.8.0",
+    "sentence-transformers>=6.3.0",
+]
+posttrain = [
+    "mlx-lm-lora>=5.10.2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+# install every group by default, so `uv sync` / `uv run` never removes another group's packages
+default-groups = ["dev", "lora", "evals", "finetune", "multimodal", "posttrain"]

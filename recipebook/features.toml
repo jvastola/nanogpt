@@ -1,0 +1,704 @@
+# Feature list: ideas mined from the reference repos (~/corpora/reference), each A/B-testable with ablate.py.
+#
+# status:  implemented = flag exists, not yet tested   |  queued = in experiments.toml
+#          won / lost / neutral = result in ablations/REPORT.md (confirmed with paired seeds)   |  todo = not built
+# cost:    S < 2h, M ~ a day, L = several days   (to implement behind a flag on our PyTorch-MPS trainer)
+# source:  local path under ~/corpora/reference, or a record/PR number in that repo's README
+# Pick the next one: highest-signal "todo" whose source shows a clear win at small scale. See program.md.
+
+# ================================================================ optimizers
+[[feature]]
+id = "muon"
+category = "optimizer"
+title = "Muon for 2-D weights, AdamW for the rest"
+source = "modded-nanogpt record 3; Muon/; Moonlight/ (2502.16982); nanochat/nanochat/optim.py"
+flag = "--optimizer muon --muon-lr"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "lion"
+category = "optimizer"
+title = "Lion (sign momentum)"
+source = "papers/Lion-symbolic-discovery-optimizers.pdf"
+flag = "--optimizer lion"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "adamw-lr-sweep"
+category = "optimizer"
+title = "Tune AdamW's LR before comparing optimizers"
+source = "papers/Fantastic-pretraining-optimizers.pdf (2509.02046)"
+flag = "--lr"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "polar-express"
+category = "optimizer"
+title = "Polar Express coefficients instead of fixed Newton-Schulz in Muon"
+source = "modded-nanogpt record 38; nanochat/nanochat/optim.py (polar_express_coeffs); parameter-golf PR #1787"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "normuon"
+category = "optimizer"
+title = "NorMuon (per-neuron normalization after orthogonalization)"
+source = "modded-nanogpt records 41-42"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "muoneq-r"
+category = "optimizer"
+title = "MuonEq-R"
+source = "slowrun record 18 (arXiv 2603.28254); parameter-golf records 1.0912 / 1.0856"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "hyperball"
+category = "optimizer"
+title = "AdamH / MuonH: weights on a hyperball with adaptive radius"
+source = "modded-nanogpt Track 3 PRs #272, #410-412 (Nov 2026); Fantastic optimizers II (2606.16899)"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "cautious-wd"
+category = "optimizer"
+title = "Cautious weight decay (only decay where it agrees with the update), with schedule"
+source = "modded-nanogpt records 43, 50"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "wd-schedule"
+category = "optimizer"
+title = "Weight-decay schedule"
+source = "slowrun records 7 (tiny), 20"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "soap"
+category = "optimizer"
+title = "SOAP (Adam in Shampoo's eigenbasis)"
+source = "papers/SOAP-optimizer.pdf; wins at high data/param ratios (Fantastic optimizers)"
+cost = "M"
+status = "todo"
+
+# ================================================================ schedule / training dynamics
+[[feature]]
+id = "wsd"
+category = "schedule"
+title = "Warmup-stable-decay, long decay (nanochat 0.65)"
+source = "nanochat/scripts/base_train.py (--warmdown-ratio); papers/MiniCPM-WSD-schedule.pdf"
+flag = "--schedule wsd --warmdown"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "min-lr-0.1"
+category = "schedule"
+title = "Decay LR to 0.1x instead of 0 / higher minimum LR"
+source = "modded-nanogpt records 19, 72; parameter-golf PR #1787 (MIN_LR)"
+flag = "--min-lr"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "batch-size-schedule"
+category = "schedule"
+title = "Smaller batches early / batch-size schedule"
+source = "modded-nanogpt records 21, 46; autoresearch-mlx results.tsv (halving batch was a keep)"
+flag = "--batch-size"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "seq-len-schedule"
+category = "schedule"
+title = "Context-length schedule (short first, then long)"
+source = "modded-nanogpt record 72; slowrun two-hour record 5; parameter-golf 'progressive context growth'"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "momentum-warmup"
+category = "schedule"
+title = "Muon momentum warmup 0.85 -> 0.95 (and down during decay)"
+source = "modded-nanogpt record 9; nanochat/scripts/base_train.py (momentum scheduler)"
+cost = "S"
+status = "todo"
+
+# ================================================================ architecture
+[[feature]]
+id = "qk-norm"
+category = "architecture"
+title = "QK-norm"
+source = "modded-nanogpt record 5; nanochat/nanochat/gpt.py"
+flag = "--qk-norm"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "qk-gain"
+category = "architecture"
+title = "Learnable per-head q gain, init ~5 (with QK-norm)"
+source = "parameter-golf records 1.0828 (QK5), 1.0810/1.0586 (QK-Gain 5.25)"
+flag = "--qk-norm --qk-gain"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "relu2"
+category = "architecture"
+title = "ReLU^2 MLP"
+source = "modded-nanogpt record 5; nanochat/nanochat/gpt.py"
+flag = "--mlp relu2"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "leaky-relu2"
+category = "architecture"
+title = "LeakyReLU(0.5)^2 MLP"
+source = "parameter-golf record 1.1194 (2026-03-23_LeakyReLU_LegalTTT_ParallelMuon)"
+flag = "--mlp leaky_relu2"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "swiglu"
+category = "architecture"
+title = "SwiGLU MLP"
+source = "slowrun record 4 (limited) and 2 (tiny)"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "mlp-3x"
+category = "architecture"
+title = "MLP hidden 3x instead of 4x"
+source = "parameter-golf many records (MLP3x); autoresearch-mlx README (M4 Max winners)"
+flag = "--mlp-mult"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "softcap"
+category = "architecture"
+title = "Logit soft-cap (30 -> 15)"
+source = "modded-nanogpt records 9, 18; nanochat gpt.py; NOTE autoresearch-mlx M4 Max winners had NO logit cap"
+flag = "--softcap"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "untie"
+category = "architecture"
+title = "Untie embedding and LM head (and retie / untie at 2/3 of training)"
+source = "modded-nanogpt records 8, 51, 53; nanochat gpt.py"
+flag = "--untie"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "parallel-residuals"
+category = "architecture"
+title = "Parallel attention/MLP residual lanes"
+source = "parameter-golf records 1.0822, 1.0758, 1.1063 (ParallelResiduals_MiniDepthRecurrence)"
+flag = "--parallel-residual"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "depth-recurrence"
+category = "architecture"
+title = "Depth recurrence (loop middle layers)"
+source = "parameter-golf records 1.0912, 1.0856 (Loop45x2), 1.0810 (3-layer recur); slowrun records 7-8, tiny 12"
+flag = "--recur"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "value-embeddings"
+category = "architecture"
+title = "Value embeddings (token embedding added into V in some layers)"
+source = "modded-nanogpt records 9, 14-17, 63-65; nanochat gpt.py (value_embeds); slowrun record 3 (projections from x0)"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "unet-skips"
+category = "architecture"
+title = "U-Net skip connections (early layers feed late layers)"
+source = "modded-nanogpt record 11; slowrun records 5 (limited), 3 (tiny)"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "resid-x0-lambdas"
+category = "architecture"
+title = "Learned residual and x0 (embedding) mixing scalars per layer"
+source = "nanochat/nanochat/gpt.py (resid_lambdas, x0_lambdas); slowrun tiny record 6"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "smeargate"
+category = "architecture"
+title = "SmearGate: blend each token's embedding with the previous token's"
+source = "modded-nanogpt record 34; nanochat gpt.py (smear_gate); parameter-golf many records"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "bigram-hash"
+category = "architecture"
+title = "Bigram hash embedding (extra embedding table indexed by hashed token pairs)"
+source = "modded-nanogpt records 62, 68, 83; parameter-golf BigramHash records"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "attn-gate"
+category = "architecture"
+title = "Per-head attention output gating / sparse attention gate"
+source = "slowrun record 6; modded-nanogpt record 28; parameter-golf GatedAttn / SparseAttnGate"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "xsa"
+category = "architecture"
+title = "Exclusive self-attention (XSA), learnable variant"
+source = "slowrun record 9 (arXiv 2603.09078), tiny 11; modded-nanogpt records 82, 86; parameter-golf XSA records"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "partial-rope"
+category = "architecture"
+title = "Partial / half-truncated RoPE"
+source = "parameter-golf record 1.1248 (Partial RoPE 16/64); slowrun tiny record 6"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "zero-init-proj"
+category = "architecture"
+title = "Zero-init output projections (or normal init: slowrun found normal better)"
+source = "modded-nanogpt record 5; slowrun record 14 (zero -> normal)"
+cost = "S"
+status = "todo"
+
+# ================================================================ data / sampling
+[[feature]]
+id = "doc-aligned-windows"
+category = "data"
+title = "Training windows start at document boundaries"
+source = "modded-nanogpt record 26; slowrun records 19 / tiny 10 (document-level shuffling)"
+flag = "--doc-aligned"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "data-limited-regime"
+category = "data"
+title = "Test in the many-epoch regime (simulated with --train-cap)"
+source = "qlabs-eng/slowrun (100M tokens, unlimited compute)"
+flag = "--train-cap"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "regularize-when-data-limited"
+category = "data"
+title = "Heavy weight decay + dropout when data repeats"
+source = "slowrun baselines (WD 1.6 / 0.8, dropout 0.1)"
+flag = "--weight-decay --dropout"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "mix-regression"
+category = "data"
+title = "Choose the stream mix by regression over many tiny runs"
+source = "regmix/, olmix/; papers RegMix, DeMix, OLMix, OP-MIX"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "token-selection"
+category = "data"
+title = "Rho-1 selective token loss with a reference model"
+source = "rho/; papers Rho-1, LaCy; our score_data.py"
+cost = "M"
+status = "todo"
+
+# ================================================================ objectives
+[[feature]]
+id = "mtp"
+category = "objective"
+title = "Multi-token prediction (DeepSeek-style modules)"
+source = "slowrun record 16 (helped, data-limited); modded-nanogpt record 53; papers Gloeckle (hurts small, one-pass); Soft-MTP/"
+flag = "--mtp --mtp-weight"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "prefix-token-aux"
+category = "objective"
+title = "Prefix-token prediction auxiliary loss"
+source = "modded-nanogpt record 88"
+cost = "M"
+status = "todo"
+
+# ================================================================ averaging / ensembling
+[[feature]]
+id = "ema-weights"
+category = "averaging"
+title = "EMA of weights; evaluate/save the average"
+source = "slowrun records 11 / tiny 8; parameter-golf EMA records; modded-nanogpt track 2 record 13 (EMA on Muon)"
+flag = "--ema"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "swa"
+category = "averaging"
+title = "Stochastic weight averaging over the decay phase"
+source = "slowrun records 13 / tiny 9; parameter-golf SWA records"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "checkpoint-soups"
+category = "averaging"
+title = "Average / ensemble epoch checkpoints ('soups' of trajectory averages)"
+source = "slowrun record 12; slowrun PRs #102-105 (Oct 2026, current frontier)"
+cost = "M"
+status = "todo"
+
+# ================================================================ quantization
+[[feature]]
+id = "qat"
+category = "quantization"
+title = "QAT with STE (int8/int4/int3), late start"
+source = "parameter-golf int6 QAT records, 'QAT@0.15'; papers ParetoQ, QAT schedule x bit-width (2605.25966)"
+flag = "--qat-bits --qat-start"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "int6-mixed"
+category = "quantization"
+title = "Mixed precision: int6 blocks, int8 embeddings"
+source = "parameter-golf MixedQuant_Int6Int8, 10L_Int5MLP records"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "gptq"
+category = "quantization"
+title = "GPTQ (Hessian-aware PTQ) with self-generated calibration data"
+source = "parameter-golf records 1.1228 (GPTQ-lite), 1.1147 (self-gen calibration), 1.1122 (full GPTQ)"
+cost = "M"
+status = "todo"
+
+# ================================================================ evaluation-time
+[[feature]]
+id = "ttt"
+category = "eval-time"
+title = "Score-first test-time training (LoRA on already-scored text)"
+source = "parameter-golf (most records since 1.1928 LoRA_TTT)"
+cost = "M"
+status = "todo"
+
+# ================================================================ systems / speed (Mac)
+[[feature]]
+id = "mlx-port"
+category = "systems"
+title = "MLX trainer instead of PyTorch-MPS"
+source = "picochat/, nanochat-mlx/, autoresearch-mlx/train.py, parameter-golf/train_gpt_mlx.py; our mlx_train.py"
+cost = "M"
+status = "implemented"
+
+[[feature]]
+id = "compile-optimizer"
+category = "systems"
+title = "Compile the optimizer step"
+source = "autoresearch-mlx PR #32 (1.54x more steps per 5 min)"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "smaller-faster-model"
+category = "systems"
+title = "Under a fixed wall-clock budget, a shallower model wins on Macs"
+source = "autoresearch-mlx results.tsv (depth 8 -> 4: 2.53 -> 1.81 val_bpb)"
+cost = "S"
+status = "todo"
+
+# ================================================================ post-training (see recipebook/POST_TRAINING.md)
+[[feature]]
+id = "pt-sft-agentic"
+category = "post-training"
+title = "SFT on own sessions incl. tool calls (assistant + tool-call tokens graded)"
+source = "small-llm-post-training/recipes/sft.yaml; nanochat/scripts/chat_sft.py; our sft.py"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "pt-opd"
+category = "post-training"
+title = "On-policy distillation, Qwen3.5-0.8B student <- 9B teacher (same tokenizer)"
+source = "Thinking Machines 'On-Policy Distillation'; SOD (2605.07725)"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "pt-grpo-verifiable"
+category = "post-training"
+title = "GRPO/DAPO with verifiable rewards: next tool call, commit->diff applies/builds, GSM8K replication"
+source = "small-llm-post-training/recipes/grpo.yaml; mlx-lm-lora grpo_trainer.py; nanochat/scripts/chat_rl.py"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "pt-dpo-onpolicy"
+category = "post-training"
+title = "DPO/ORPO with on-policy rejected samples (model's own failures) vs real replies"
+source = "small-llm-post-training (DPO limitations); mlx-lm-lora dpo/orpo trainers"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "pt-ftpo-antidoom"
+category = "post-training"
+title = "FTPO/Antidoom: token-level preference at loop starts (from diagnose.py branch points)"
+source = "mlx-lm-lora/mlx_lm_lora/trainer/ftpo_trainer.py; Liquid4All/antidoom"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "pt-seq-kd-thinking"
+category = "post-training"
+title = "Sequence-level KD: Qwen rewrites heading-only thinking into reasoning for <|ultra|>"
+source = "POST_TRAINING.md track A"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "pt-sleep-lora"
+category = "post-training"
+title = "Personal memory LoRA ('sleep'): Q&A pairs about past sessions -> LoRA"
+source = "mylm/mylm/sleep.py"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "pt-sft-soup"
+category = "post-training"
+title = "Average weights of several SFT seeds"
+source = "Trillion 7B report (Tulu-3 recipe)"
+cost = "S"
+status = "todo"
+
+# ================================================================ from the Haiku idea sweep (2026-11-30)
+[[feature]]
+id = "emb-lr"
+category = "optimizer"
+title = "Separate (much higher) LR for the token embedding"
+source = "nanochat/scripts/base_train.py L63-66; modded-nanogpt track_3 #36"
+flag = "--emb-lr-mult"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "batch-halving"
+category = "schedule"
+title = "Halve batch, double steps at fixed tokens (+ sqrt LR scaling)"
+source = "modded-nanogpt records 21, 46; autoresearch-mlx results.tsv 909dd59; nanochat base_train.py L293"
+flag = "--batch-size --max-iters"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "wd-sweep"
+category = "optimizer"
+title = "Weight decay 0 vs 1.0 (0.1 is nearly inert at this budget)"
+source = "nanochat base_train.py L302; slowrun tiny record 1"
+flag = "--weight-decay"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "muon-momentum-schedule"
+category = "optimizer"
+title = "Muon momentum 0.85 -> 0.97, down to 0.90 in warmdown"
+source = "nanochat base_train.py L371-383; modded-nanogpt record 9"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "muon-eq"
+category = "optimizer"
+title = "MuonEq row equilibration / Muon+ renormalization"
+source = "nanochat/nanochat/optim.py L85-92, L138-174"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "factored-embed"
+category = "architecture"
+title = "Factored tied embedding (vocab -> 128 -> d)"
+source = "parameter-golf 2026-03-24_74M_Ternary ... README (Factored Tied Embedding)"
+flag = "--embed-bottleneck"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "skip-layer0-attn"
+category = "architecture"
+title = "Drop layer-0 attention"
+source = "parameter-golf 2026-03-31_ParallelResiduals_MiniDepthRecurrence (DISABLE_LAYER0_ATTN)"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "backout"
+category = "architecture"
+title = "Backout: subtract a learned fraction of the mid-depth residual"
+source = "nanochat gpt.py L187-188, L497-508; modded-nanogpt records 15, 40"
+flag = "--backout"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "ln-scale"
+category = "architecture"
+title = "Scale block norms by 1/sqrt(layer+1)"
+source = "parameter-golf 2026-03-21_11L_XSA4_EMA_PartialRoPE_LateQAT README"
+flag = "--ln-scale"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "embed-norm"
+category = "architecture"
+title = "Normalize token embeddings"
+source = "nanochat gpt.py L471-473"
+flag = "--embed-norm"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "z-loss"
+category = "architecture"
+title = "z-loss 1e-4"
+source = "parameter-golf ternary record README"
+flag = "--z-loss"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "delayed-recurrence"
+category = "architecture"
+title = "Turn depth recurrence on at 50% of training"
+source = "parameter-golf MiniDepthRecurrence (RECUR_START_STEP)"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "sliding-eval"
+category = "eval"
+title = "Sliding-window evaluation (more context per scored token)"
+source = "parameter-golf 2026-03-19_SlidingWindowEval (-0.032 bpb, no training change)"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "role-weights"
+category = "data"
+title = "Per-role loss weights: mask tool output, up-weight own turns"
+source = "Haiku data sweep; daVinci-Dev"
+flag = "--role-weights"
+cost = "S"
+status = "queued"
+
+[[feature]]
+id = "agent-metric"
+category = "eval"
+title = "Agent-only bits/char (user + assistant + tool-call tokens): tool output excluded"
+source = "Haiku data sweep: the stream metric rewards predicting tool output (v3: 0.576 vs 0.731 agent-only)"
+cost = "S"
+status = "implemented"
+
+[[feature]]
+id = "drop-memorized"
+category = "data"
+title = "Drop documents above a memorized-token share (score_data.py)"
+source = "our labels: memorized share flags junk with AUC 0.94"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "late-chat-mix"
+category = "data"
+title = "Chat-heavy mix for the last 20% of training"
+source = "SmolLM2 / OLMo annealing"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "tool-call-retry"
+category = "agent"
+title = "Validator-feedback retry before running a tool call"
+source = "StateMirror (2610.32648); Haiku tool sweep"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "tool-call-best-of-n"
+category = "agent"
+title = "Best-of-N tool calls reranked by validator + min log-prob"
+source = "Haiku tool sweep; tool_validator L5"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "hard-negative-tool-eval"
+category = "eval"
+title = "Next-tool-call eval with same-tool, corrupted-argument distractors; valid_pass@1"
+source = "Haiku tool sweep (current distractors are too easy)"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "if-rft"
+category = "post-training"
+title = "Rejection-sampled IF SFT: teacher answers kept only if every IFEval checker passes"
+source = "Haiku Qwen sweep; allenai/RLVR-IFeval prompts"
+cost = "M"
+status = "todo"
+
+[[feature]]
+id = "fast-event-chunks"
+category = "motion"
+title = "End FAST chunks at grab/release events (no ringing around throws)"
+source = "Haiku motion sweep; fast_tokenizer.py encode_session"
+cost = "S"
+status = "todo"
+
+[[feature]]
+id = "motion-hysteresis"
+category = "motion"
+title = "Hysteresis bins in the per-frame tokenizer"
+source = "movement_tokenizer README 'Worth doing next'"
+cost = "S"
+status = "todo"

@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training Monitor</title>
+<style>
+:root {
+  color-scheme: light;
+  --surface-0: #f6f6f4;
+  --surface-1: #ffffff;
+  --border: #e4e4e0;
+  --grid: #ececea;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --series-1: #257de0; /* train  - blue   */
+  --series-2: #f47230; /* val    - orange */
+  --series-3: #00b894; /* chat   - aqua   */
+  --series-4: #f2a600; /* code   - yellow */
+  --neutral-series: #7a7a76;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #d99a00;
+  --s5: #8e5cd9; --s6: #e0457b; --s7: #5a9e1b; --s8: #7a7a76;
+  --good: #0a7d24;
+  --warning: #b25e00;
+  --track: #ececea;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #2c2c2c;
+    --grid: #262626;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --neutral-series: #8d8d88;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --s5: #a37ae6; --s6: #e86a95; --s7: #74b83a; --s8: #8d8d88;
+    --good: #0aac23;
+    --warning: #e0a030;
+    --track: #2c2c2c;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #111111;
+  --surface-1: #191919;
+  --border: #2c2c2c;
+  --grid: #262626;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --neutral-series: #8d8d88;
+  --good: #0aac23;
+  --warning: #e0a030;
+  --track: #2c2c2c;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--surface-0); color: var(--text-primary);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; margin-bottom: 16px; }
+h1 { font-size: 18px; font-weight: 600; margin: 0; }
+.sub { color: var(--text-secondary); font-size: 12px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500;
+  padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-1); }
+.pill svg { width: 12px; height: 12px; }
+.pill.run { color: var(--good); }
+.pill.stop { color: var(--text-secondary); }
+.spacer { flex: 1; }
+button.toggle { font: inherit; font-size: 12px; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+button.toggle[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.tile .k { color: var(--text-secondary); font-size: 12px; }
+.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .d { color: var(--text-secondary); font-size: 12px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.bar { height: 6px; border-radius: 3px; background: var(--track); margin-top: 8px; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--text-primary); border-radius: 3px; }
+.warn { color: var(--warning); }
+
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 14px 8px; margin-bottom: 14px; }
+.card h2 { font-size: 14px; font-weight: 600; margin: 0; }
+.card .hdr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 2px; border-radius: 1px; display: inline-block; }
+.legend i.dot { width: 8px; height: 8px; border-radius: 50%; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+.grid2 .card { margin-bottom: 0; }
+.card, .grid2 > * { min-width: 0; }
+header > * { min-width: 0; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart text.lbl { fill: var(--text-primary); font-size: 11px; font-weight: 500; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 12px; line-height: 1.5;
+  box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; display: none; z-index: 2;
+  font-variant-numeric: tabular-nums; }
+.tip b { font-weight: 600; }
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+select.run { font: inherit; font-size: 12px; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; max-width: 100%; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg button { font: inherit; font-size: 12px; border: 0; background: var(--surface-1); color: var(--text-primary); padding: 3px 10px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+.jobs { display: grid; gap: 8px; margin: 4px 0 8px; }
+.job { border: 1px solid var(--grid); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.job .top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.job .name { font-weight: 600; }
+.job .note { color: var(--text-secondary); font-size: 12px; }
+.job pre { margin: 6px 0 0; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-secondary);
+  white-space: pre-wrap; word-break: break-all; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; margin: 4px 0 8px; font-variant-numeric: tabular-nums; }
+.kv dt { color: var(--text-secondary); }
+.kv dd { margin: 0; min-width: 0; }
+.empty { color: var(--text-secondary); font-size: 13px; padding: 40px 0; text-align: center; }
+
+details { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.tablewrap { overflow-x: auto; margin-top: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>nanogpt-chat training</h1>
+    <span id="status" class="pill stop">…</span>
+    <span id="cfg" class="sub"></span>
+    <span class="spacer"></span>
+    <select class="run" id="run" aria-label="Training run"></select>
+    <button class="toggle" id="logy" aria-pressed="true" title="Logarithmic loss axis">log scale</button>
+    <span id="updated" class="sub"></span>
+  </header>
+
+  <section class="tiles" id="tiles"></section>
+
+  <div class="card">
+    <div class="hdr">
+      <h2>Loss</h2>
+      <div class="legend">
+        <span><i style="background:var(--series-1)"></i>train (batch, every 50 iters)</span>
+        <span><i class="dot" style="background:var(--series-2)"></i>val (every eval)</span>
+      </div>
+    </div>
+    <div class="chart" id="c-loss"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="hdr">
+        <h2 id="stream-title">Validation by stream</h2>
+        <div class="seg" role="group" aria-label="Metric"><button id="m-bpc" aria-pressed="true" title="Bits per character: comparable across tokenizers">bits/char</button><button id="m-loss" aria-pressed="false">loss</button></div>
+        <div class="legend" id="stream-legend"></div>
+      </div>
+      <div class="chart" id="c-stream"></div>
+    </div>
+    <div class="card">
+      <div class="hdr"><h2>Throughput (tokens/s)</h2></div>
+      <div class="chart" id="c-tps"></div>
+    </div>
+  </div>
+
+  <div style="height:14px"></div>
+  <div class="card">
+    <div class="hdr"><h2>Jobs on this machine</h2></div>
+    <div class="jobs" id="jobs"><div class="empty">Loading…</div></div>
+  </div>
+  <div class="card">
+    <div class="hdr"><h2>Ablations</h2><span class="sub" id="ab-sub">experiments.toml · mix-weighted bits/char, lower is better</span></div>
+    <div class="tablewrap" id="ablations"><div class="empty">No results yet</div></div>
+  </div>
+  <div class="grid2">
+    <div class="card">
+      <div class="hdr"><h2>Benchmarks</h2><span class="sub">evals/results · score %</span></div>
+      <div class="tablewrap" id="bench"><div class="empty">No results yet</div></div>
+    </div>
+    <div class="card">
+      <div class="hdr"><h2>Machine</h2></div>
+      <dl class="kv" id="sys"></dl>
+    </div>
+  </div>
+  <div style="height:14px"></div>
+  <details>
+    <summary>Eval table</summary>
+    <div class="tablewrap"><table id="tbl"></table></div>
+  </details>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let DATA = null;
+let logY = true;
+try { logY = localStorage.getItem("logy") !== "0"; } catch (e) {}
+$("logy").setAttribute("aria-pressed", String(logY));
+$("logy").onclick = () => {
+  logY = !logY;
+  $("logy").setAttribute("aria-pressed", String(logY));
+  try { localStorage.setItem("logy", logY ? "1" : "0"); } catch (e) {}
+  render();
+};
+
+let METRIC = "bpc";
+let RUN = "train.log";
+let STATUS = null;
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const setMetric = (m) => { METRIC = m; $("m-bpc").setAttribute("aria-pressed", String(m === "bpc")); $("m-loss").setAttribute("aria-pressed", String(m === "loss")); render(); };
+$("m-bpc").onclick = () => setMetric("bpc");
+$("m-loss").onclick = () => setMetric("loss");
+$("run").onchange = (e) => { RUN = e.target.value; poll(); };
+const fmt = (v, d = 3) => (v == null || isNaN(v) ? "–" : v.toFixed(d));
+const fmtK = (v) => (v >= 1000 ? (v / 1000).toFixed(1) + "k" : String(Math.round(v)));
+const fmtDur = (s) => {
+  if (!isFinite(s) || s < 0) return "–";
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+};
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function niceTicks(lo, hi, n = 5) {
+  const span = hi - lo || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || 10 * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+function logTicks(lo, hi) {
+  const cands = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 15, 20];
+  let t = cands.filter((v) => v >= lo * 0.999 && v <= hi * 1.001);
+  while (t.length > 6) t = t.filter((_, i) => i % 2 === 0);
+  return t.length >= 2 ? t : niceTicks(lo, hi, 4);
+}
+
+/* series: [{name, color (css var), pts:[[x,y]], dots:bool, fmt}] */
+function lineChart(el, series, { height = 260, log = false, yFmt = (v) => fmt(v, 2), xLabel = "iteration", label = true } = {}) {
+  el.innerHTML = "";
+  const all = series.flatMap((s) => s.pts);
+  if (all.length < 1) { el.innerHTML = '<div class="empty">Waiting for data…</div>'; return; }
+  const W = el.clientWidth || 600, H = height;
+  const m = { t: 10, r: label ? 64 : 14, b: 30, l: 44 };
+  const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]).filter((v) => v > 0 || !log);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs);
+  if (x0 === x1) { x0 -= 1; x1 += 1; }
+  let y0 = Math.min(...ys), y1 = Math.max(...ys);
+  if (y0 === y1) { y0 *= 0.95; y1 *= 1.05; }
+  const ty = log ? logTicks(y0, y1) : niceTicks(Math.max(0, y0 - (y1 - y0) * 0.05), y1);
+  if (!log) { y0 = Math.min(y0, ty[0]); y1 = Math.max(y1, ty[ty.length - 1]); }
+  const tf = log ? Math.log : (v) => v;
+  const X = (v) => m.l + ((v - x0) / (x1 - x0)) * (W - m.l - m.r);
+  const Y = (v) => H - m.b - ((tf(v) - tf(y0)) / (tf(y1) - tf(y0) || 1)) * (H - m.t - m.b);
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("height", H);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", series.map((s) => s.name).join(", ") + " by " + xLabel);
+  const mk = (tag, attrs, parent = svg) => {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    parent.appendChild(e);
+    return e;
+  };
+  // grid + y ticks
+  for (const v of ty) {
+    const y = Y(v);
+    if (y < m.t - 1 || y > H - m.b + 1) continue;
+    mk("line", { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: css("--grid"), "stroke-width": 1 });
+    mk("text", { x: m.l - 6, y: y + 4, "text-anchor": "end" }).textContent = yFmt(v);
+  }
+  // x ticks
+  for (const v of niceTicks(x0, x1, Math.max(2, Math.floor((W - m.l - m.r) / 90)))) {
+    mk("text", { x: X(v), y: H - m.b + 18, "text-anchor": "middle" }).textContent = fmtK(v);
+  }
+  mk("line", { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: css("--border"), "stroke-width": 1 });
+
+  const ends = [];
+  for (const s of series) {
+    if (!s.pts.length) continue;
+    const col = css(s.color);
+    const d = s.pts.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("");
+    mk("path", { d, fill: "none", stroke: col, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
+    if (s.dots) for (const p of s.pts) mk("circle", { cx: X(p[0]), cy: Y(p[1]), r: 4, fill: col, stroke: css("--surface-1"), "stroke-width": 2 });
+    const last = s.pts[s.pts.length - 1];
+    ends.push({ y: Y(last[1]), x: X(last[0]), s, v: last[1] });
+  }
+  // direct end labels in text ink, nudged apart so they don't collide
+  if (label) {
+    ends.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
+    for (const e of ends) {
+      mk("text", { x: W - m.r + 8, y: e.y + 4, class: "lbl" }).textContent = e.s.short || e.s.name;
+    }
+  }
+
+  // hover: crosshair + tooltip with every series' nearest value
+  const cross = mk("line", { y1: m.t, y2: H - m.b, stroke: css("--text-secondary"), "stroke-width": 1, "stroke-dasharray": "3 3", visibility: "hidden" });
+  const hl = series.map((s) => mk("circle", { r: 5, fill: css(s.color), stroke: css("--surface-1"), "stroke-width": 2, visibility: "hidden" }));
+  const hit = mk("rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent" });
+  el.appendChild(svg);
+  const tip = document.createElement("div");
+  tip.className = "tip";
+  el.appendChild(tip);
+  const nearest = (pts, x) => {
+    let best = null, bd = Infinity;
+    for (const p of pts) { const dd = Math.abs(p[0] - x); if (dd < bd) { bd = dd; best = p; } }
+    return best;
+  };
+  const move = (clientX) => {
+    const r = svg.getBoundingClientRect();
+    const px = ((clientX - r.left) / r.width) * W;
+    const xv = x0 + ((px - m.l) / (W - m.l - m.r)) * (x1 - x0);
+    const anchor = nearest(all, xv);
+    if (!anchor) return;
+    const cx = X(anchor[0]);
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+    let rows = `<b>${xLabel} ${anchor[0].toLocaleString()}</b>`;
+    series.forEach((s, i) => {
+      const p = nearest(s.pts, anchor[0]);
+      if (!p || Math.abs(p[0] - anchor[0]) > (x1 - x0) * 0.04) { hl[i].setAttribute("visibility", "hidden"); return; }
+      hl[i].setAttribute("cx", X(p[0])); hl[i].setAttribute("cy", Y(p[1])); hl[i].setAttribute("visibility", "visible");
+      rows += `<br><i style="background:${css(s.color)}"></i>${s.name}: ${(s.fmt || yFmt)(p[1])}` + (p[0] !== anchor[0] ? ` <span style="color:var(--text-secondary)">@${p[0]}</span>` : "");
+    });
+    tip.innerHTML = rows;
+    tip.style.display = "block";
+    const tw = tip.offsetWidth, left = (cx / W) * r.width;
+    tip.style.left = Math.min(Math.max(0, left + 12), r.width - tw) + "px";
+    tip.style.top = "8px";
+  };
+  const hide = () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); hl.forEach((h) => h.setAttribute("visibility", "hidden")); };
+  hit.addEventListener("mousemove", (e) => move(e.clientX));
+  hit.addEventListener("touchmove", (e) => { move(e.touches[0].clientX); e.preventDefault(); }, { passive: false });
+  hit.addEventListener("mouseleave", hide);
+  hit.addEventListener("touchend", hide);
+}
+
+function tile(k, v, d = "", extra = "") {
+  return `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div>${d ? `<div class="d">${d}</div>` : ""}${extra}</div>`;
+}
+
+function render() {
+  const D = DATA;
+  if (!D) return;
+  const its = D.iters, ev = D.evals;
+  const lastIt = Math.max(its.length ? its[its.length - 1].it : 0, ev.length ? ev[ev.length - 1].it : 0);
+  const lastEv = ev[ev.length - 1];
+  const best = ev.length ? ev.reduce((a, b) => (b.val < a.val ? b : a)) : null;
+  const recent = its.slice(-6);
+  const tps = recent.length ? recent.reduce((a, b) => a + b.tps, 0) / recent.length : null;
+  const tpi = D.tokens_per_iter;
+  const remaining = D.max_iters && tps && tpi ? ((D.max_iters - lastIt) * tpi) / tps : NaN;
+
+  // header
+  const st = $("status");
+  st.className = "pill " + (D.running ? "run" : "stop");
+  st.innerHTML = D.running
+    ? '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>running'
+    : '<svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1.5" fill="currentColor"/></svg>not running';
+  if (D.config) $("cfg").textContent = `${D.config.params_m}M params · ${D.config.device}`;
+  $("updated").textContent = "updated " + new Date(D.updated * 1000).toLocaleTimeString();
+
+  // tiles
+  const pct = D.max_iters ? Math.min(100, (lastIt / D.max_iters) * 100) : null;
+  const sys = (STATUS && STATUS.system) || {};
+  const thermal = sys.thermal_warning
+    ? `<span class="warn">⚠ throttling${sys.cpu_speed_limit != null ? " (CPU " + sys.cpu_speed_limit + "%)" : ""}</span>`
+    : "✓ no thermal warning";
+  $("tiles").innerHTML =
+    tile("Progress", D.max_iters ? `${pct.toFixed(0)}%` : lastIt.toLocaleString(),
+      D.max_iters ? `iter ${lastIt.toLocaleString()} / ${D.max_iters.toLocaleString()}` : "iterations",
+      pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : "") +
+    tile("Time remaining", D.running ? fmtDur(remaining) : "–", D.running && isFinite(remaining) ? "at current throughput" : "") +
+    tile("Val loss", lastEv ? fmt(lastEv.val) : "–", best ? `best ${fmt(best.val)} @ ${best.it} · ppl ${Math.exp(lastEv.val).toFixed(1)}` : "") +
+    tile("Chat bits/char", lastEv && lastEv.bpc_chat != null ? fmt(lastEv.bpc_chat, 3) : (lastEv && lastEv.val_chat != null ? fmt(lastEv.val_chat, 2) + " loss" : "–"),
+      lastEv ? `${(D.streams || []).length} streams · iter ${lastEv.it}` : "") +
+    tile("Throughput", tps ? fmtK(tps) + " tok/s" : "–", tpi ? `${tpi.toLocaleString()} tokens / iter` : "") +
+    tile("Machine", sys.mem_free_pct != null ? `${sys.mem_free_pct}% mem free` : "–", thermal);
+
+  // charts
+  lineChart($("c-loss"), [
+    { name: "train (batch)", short: "train", color: "--series-1", pts: its.map((p) => [p.it, p.loss]) },
+    { name: "val", short: "val", color: "--series-2", dots: true, pts: ev.filter((e) => e.it > 0 || ev.length === 1).map((e) => [e.it, e.val]) },
+  ], { height: 300, log: logY });
+  const streams = D.streams || [];
+  const hasBpc = ev.some((e) => streams.some((g) => e["bpc_" + g] != null));
+  const metric = METRIC === "bpc" && hasBpc ? "bpc" : "val";
+  $("m-bpc").disabled = !hasBpc;
+  $("stream-title").textContent = metric === "bpc" ? "Bits per character by stream" : "Validation loss by stream";
+  const sSeries = streams.map((g, i) => ({ name: g, color: `--s${(i % 8) + 1}`, dots: streams.length <= 4,
+    pts: ev.filter((e) => e.it > 0 && e[metric + "_" + g] != null).map((e) => [e.it, e[metric + "_" + g]]) }));
+  $("stream-legend").innerHTML = sSeries.map((x) => `<span><i class="dot" style="background:var(${x.color})"></i>${esc(x.name)}</span>`).join("");
+  lineChart($("c-stream"), sSeries, { height: 240, log: logY, yFmt: (v) => fmt(v, 2) });
+  lineChart($("c-tps"), [
+    { name: "tokens/s", color: "--neutral-series", pts: its.map((p) => [p.it, p.tps]), fmt: (v) => fmtK(v) },
+  ], { height: 220, yFmt: fmtK, label: false });
+
+  // table
+  const tcols = ["train", "val", ...streams.map((g) => (hasBpc ? "bpc_" : "val_") + g)];
+  $("tbl").innerHTML = "<tr><th>iter</th>" + tcols.map((c) => `<th>${esc(c.replace("_", " "))}</th>`).join("") + "</tr>" +
+    ev.slice().reverse().map((e) => `<tr><td>${e.it}</td>` + tcols.map((c) => `<td>${fmt(e[c])}</td>`).join("") + "</tr>").join("");
+  renderStatus();
+}
+
+function renderStatus() {
+  const S = STATUS;
+  if (!S) return;
+  // run picker
+  const sel = $("run");
+  const opts = S.runs.map((r) => `<option value="${esc(r.log)}"${r.log === RUN ? " selected" : ""}>${r.log === "train.log" ? "current run" : esc(r.log.replace(/^train\.?|\.log$/g, "") || r.log)}${r.params_m ? " · " + r.params_m + "M" : ""}</option>`).join("");
+  if (sel.dataset.html !== opts) { sel.innerHTML = opts; sel.dataset.html = opts; }
+  // jobs
+  $("jobs").innerHTML = S.jobs.length ? S.jobs.map((j) => {
+    const p = j.progress, pct = p && p[1] ? Math.min(100, (p[0] / p[1]) * 100) : null;
+    const state = j.running ? `<span class="pill run"><span class="dot" style="background:var(--good)"></span>running</span>`
+                            : `<span class="pill stop">idle</span>`;
+    return `<div class="job"><div class="top"><span class="name">${esc(j.name)}</span>${state}` +
+      (p ? `<span class="note">${p[0]} / ${p[1]} repos${j.failed ? ` · <span class="warn">${j.failed} failed</span>` : ""}</span>` : "") +
+      (j.note ? `<span class="note">${esc(j.note)}</span>` : "") + `<span class="note">${esc(j.log)}</span></div>` +
+      (pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : "") +
+      (j.tail.length ? `<pre>${esc(j.tail.join("\n"))}</pre>` : "") + "</div>";
+  }).join("") : '<div class="empty">No jobs</div>';
+  // benchmarks
+  const B = S.benchmarks, models = Object.keys(B.rows || {});
+  $("bench").innerHTML = models.length
+    ? "<table><tr><th>model</th>" + B.tasks.map((t) => `<th>${esc(t.replace("_instruct", ""))}</th>`).join("") + "</tr>" +
+      models.map((m) => `<tr><td>${esc(m)}</td>` + B.tasks.map((t) => `<td>${B.rows[m][t] != null ? B.rows[m][t].toFixed(1) : ""}</td>`).join("") + "</tr>").join("") + "</table>"
+    : '<div class="empty">No results yet</div>';
+  // ablations
+  const A = S.ablations;
+  if (A && A.rows.length) {
+    $("ab-sub").textContent = A.baseline != null ? `baseline ${A.baseline.toFixed(4)} · noise ±${A.noise.toFixed(4)} · lower is better` : "waiting for baseline";
+    const cls = (v) => v === "better" ? ' style="color:var(--good);font-weight:600"' : v === "worse" ? ' class="warn"' : "";
+    $("ablations").innerHTML = "<table><tr><th>experiment</th><th>runs</th><th>bits/char</th><th>Δ</th><th>verdict</th><th>int4</th><th>predicted</th></tr>" +
+      A.rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${r.runs}</td><td>${r.score.toFixed(4)}</td><td>${r.delta == null ? "" : (r.delta > 0 ? "+" : "") + r.delta.toFixed(4)}</td>` +
+        `<td${cls(r.verdict)}>${esc(r.verdict)}</td><td>${r.int4.toFixed(4)}</td><td style="text-align:left">${esc(r.prediction)}</td></tr>`).join("") + "</table>";
+  }
+  // machine
+  const y = S.system;
+  const loadWarn = y.cpus && y.load[0] > y.cpus;
+  $("sys").innerHTML =
+    `<dt>memory</dt><dd>${y.mem_free_pct != null ? y.mem_free_pct + "% free" : "–"}</dd>` +
+    `<dt>load (1/5/15m)</dt><dd${loadWarn ? ' class="warn"' : ""}>${y.load.join(" / ")} on ${y.cpus} cores</dd>` +
+    `<dt>disk</dt><dd>${y.disk_free_gb} GB free of ${y.disk_total_gb} GB</dd>` +
+    `<dt>thermal</dt><dd>${y.thermal_warning ? '<span class="warn">throttling' + (y.cpu_speed_limit != null ? " (CPU " + y.cpu_speed_limit + "%)" : "") + "</span>" : "no warning"}</dd>` +
+    (y.battery_pct != null ? `<dt>battery</dt><dd>${y.battery_pct}% · ${esc(y.battery_state || "")}</dd>` : "") +
+    `<dt>busiest</dt><dd>${y.top.map((t) => `${esc(t.name)} <span class="sub">${t.cpu.toFixed(0)}%</span>`).join(", ")}</dd>`;
+}
+
+async function pollStatus() {
+  try {
+    const r = await fetch("api/status", { cache: "no-store" });
+    STATUS = await r.json();
+    renderStatus();
+  } catch (e) {}
+}
+
+async function poll() {
+  try {
+    const r = await fetch("api/metrics?log=" + encodeURIComponent(RUN), { cache: "no-store" });
+    DATA = await r.json();
+    render();
+  } catch (e) {
+    $("updated").textContent = "connection lost — retrying";
+  }
+}
+let rt;
+window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 120); });
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+pollStatus().then(poll);
+setInterval(poll, 5000);
+setInterval(pollStatus, 10000);
+</script>
+</body>
+</html>

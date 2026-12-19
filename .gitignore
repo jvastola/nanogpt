@@ -1,0 +1,23 @@
+# personal conversation data and trained weights - never commit
+data/
+data-*/
+bench/
+ablations*/
+out/
+out-*/
+.venv/
+*.log
+# session dumps (transcript.py) and benchmark output contain conversation text
+thinking*
+*.tokens.txt
+tokenizer_bench.json
+*_report.html
+labels/
+shards-*/
+evals/results/
+posttrain/data/
+posttrain/data.before-clean-*/
+posttrain/adapters/
+posttrain/fused/
+__pycache__/
+.pytest_cache/

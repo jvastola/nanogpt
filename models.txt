@@ -1,0 +1,132 @@
+# Models for testing on the remote Mac: ./remote.sh models (downloads everything listed; re-run to resume).
+# Only the current files, without duplicate formats (onnx, coreml, tf/flax, gguf): see `models)` in remote.sh.
+# Gated (accept the license on huggingface.co + `hf auth login` on the remote): facebook/sam3, sesame/csm-1b,
+# facebook/dinov3-*, pyannote/*. Runtimes: the `multimodal` and `finetune` uv groups.
+# [nc] = non-commercial license, [agpl] = AGPL: fine for personal testing, check before shipping anything.
+
+# ---- LLMs (MLX) - benchmarks: evals/run_sota.sh
+mlx-community/Qwen3.5-0.8B-bf16
+mlx-community/Qwen3.5-2B-bf16
+mlx-community/Qwen3.5-4B-8bit
+mlx-community/Qwen3.5-9B-4bit
+mlx-community/SmolLM3-3B-8bit
+# ---- LLMs (original weights) - PyTorch fine-tuning (transformers / peft / trl)
+Qwen/Qwen3.5-0.8B
+Qwen/Qwen3.5-2B
+
+# ---- speech -> text                runtime: mlx-whisper, parakeet-mlx, transformers (Qwen3-ASR)
+mlx-community/whisper-large-v3-turbo
+mlx-community/whisper-small-mlx
+mlx-community/parakeet-tdt-0.6b-v3
+mlx-community/parakeet-tdt-0.6b-v2
+Qwen/Qwen3-ASR-0.6B
+Qwen/Qwen3-ASR-1.7B
+# forced alignment (transcript -> word timestamps, e.g. voice vs motion in session captures)   [nc]
+MahmoudAshraf/mms-300m-1130-forced-aligner
+# voice activity / turn-taking / diarization
+aufklarer/Silero-VAD-v5-MLX
+aufklarer/Pyannote-Segmentation-MLX
+pipecat-ai/smart-turn-v2
+nvidia/Nemotron-3-Diarization
+
+# ---- text -> speech                runtime: mlx-audio (Kokoro, CSM, Dia, IndexTTS); others ship their own package
+mlx-community/Kokoro-82M-bf16
+hexgrad/Kokoro-82M
+gradium/phonon-31m-en
+mlx-community/csm-1b
+nari-labs/Dia-1.6B-0626
+Qwen/Qwen3-TTS-12Hz-0.6B-Base
+Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+k2-fsa/OmniVoice
+ResembleAI/chatterbox
+mlx-community/IndexTTS-2-fp16
+openbmb/VoxCPM2
+# [nc]
+SWivid/F5-TTS
+
+# ---- segmentation                  runtime: transformers (SAM 2.1, EdgeTAM, SlimSAM, Mask2Former, SegFormer, CLIPSeg)
+facebook/sam2.1-hiera-tiny
+facebook/sam2.1-hiera-small
+facebook/sam2.1-hiera-base-plus
+yonigozlan/EdgeTAM-hf
+Zigeng/SlimSAM-uniform-77
+CIDAS/clipseg-rd64-refined
+facebook/mask2former-swin-tiny-coco-instance
+nvidia/segformer-b2-finetuned-ade-512-512
+jonathandinu/face-parsing
+# background removal / matting
+ZhengPeng7/BiRefNet
+PramaLLC/BEN2
+
+# ---- depth                         runtime: transformers depth-estimation pipeline; DA3 via its own package
+depth-anything/Depth-Anything-V2-Small-hf
+depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf
+depth-anything/Depth-Anything-V2-Metric-Outdoor-Small-hf
+depth-anything/DA3-SMALL
+depth-anything/DA3-BASE
+depth-anything/DA3METRIC-LARGE
+apple/DepthPro-hf
+apple/DepthPro2-H
+Intel/zoedepth-nyu-kitti
+# [nc]
+depth-anything/Depth-Anything-V2-Base-hf
+
+# ---- object detection              runtime: transformers object-detection / zero-shot-object-detection pipelines
+PekingU/rtdetr_v2_r18vd
+PekingU/rtdetr_r18vd
+PekingU/rtdetr_r50vd
+ustc-community/dfine-small-coco
+hustvl/yolos-tiny
+facebook/detr-resnet-50
+# open-vocabulary (detect anything you name in text)
+IDEA-Research/grounding-dino-tiny
+google/owlv2-base-patch16-ensemble
+# [agpl] (ultralytics package)
+Ultralytics/YOLO26
+
+# ---- vision-language               runtime: mlx-vlm (MLX repos), transformers (others)
+mlx-community/SmolVLM2-500M-Video-Instruct-mlx
+mlx-community/SmolVLM2-2.2B-Instruct-mlx
+mlx-community/Qwen3-VL-2B-Instruct-4bit
+LiquidAI/LFM2-VL-450M
+LiquidAI/LFM2-VL-1.6B
+microsoft/Florence-2-base
+vikhyatk/moondream2
+
+# ---- text embeddings / reranking   runtime: sentence-transformers
+sentence-transformers/all-MiniLM-L6-v2
+nomic-ai/nomic-embed-text-v1.5
+BAAI/bge-m3
+Snowflake/snowflake-arctic-embed-l-v2.0
+Qwen/Qwen3-Embedding-0.6B
+Qwen/Qwen3-Reranker-0.6B
+Qwen/Qwen3-VL-Embedding-2B
+LiquidAI/LFM2.5-ColBERT-350M
+
+# ---- image features / zero-shot classification   runtime: transformers, open_clip
+wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M
+openai/clip-vit-large-patch14
+google/siglip2-base-patch16-224
+google/siglip2-so400m-patch14-384
+facebook/dinov2-small
+facebook/dinov2-base
+facebook/PE-Core-L14-336
+
+# ---- audio classification / tagging   runtime: transformers
+laion/clap-htsat-fused
+MIT/ast-finetuned-audioset-10-10-0.4593
+# speech emotion (arousal/valence/dominance)   [nc]
+audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim
+
+# ---- newer small models (checked 2026-12-01). Qwen3.8 / 3.6 have no small sizes (smallest 27B).
+# MiniCPM5-2B: OpenBMB, Sep 2026, post-trained with RL + on-policy distillation; claims 2B-class SOTA
+mlx-community/MiniCPM5-2B-bf16
+# Gemma 4 E2B (Apr 2026); E4B has no MLX build yet (convert with mlx_lm.convert if wanted)
+mlx-community/gemma-4-e2b-it-8bit
+# Nanbeige4.2-3B (Jul 2026): architecture supported by mlx-lm, loads from the original weights
+Nanbeige/Nanbeige4.2-3B
+# Ternary Bonsai 2 (PrismML): 2-bit builds, test whether stock MLX loads them
+mlx-community/Ternary-Bonsai-2-4B-2bit
+mlx-community/Ternary-Bonsai-2-9B-2bit
+# Not downloadable/runnable here yet: LFM3-1.7B (Lfm3 arch not in mlx-lm 0.32.2), Aion-1.0-2.3B (no MLX),
+# Dory-4B (arch not in mlx-lm), Bonsai-27B 1-bit (needs PrismML's MLX fork: separate venv if we try it)

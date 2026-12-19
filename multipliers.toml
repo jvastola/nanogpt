@@ -1,0 +1,65 @@
+# python ablate.py run --plan multipliers.toml
+# python ablate.py confirm --plan multipliers.toml --only stack,no_softcap
+# Use --only agent,emb_lr3,mlp3,stack_random to run the optional probes.
+[base]
+flags = "--data data-v3 --preset tiny --max-iters 1200 --warmup 100 --eval-every 1200 --eval-iters 10 --dropout 0 --sampling shuffle --mix chat=0.40,code=0.10,history=0.12,godot=0.08,rust=0.08,lean=0.08,docs=0.09,c=0.05"
+results_dir = "ablations-multipliers"
+quantize = false
+metric = "score_clean"
+
+[[experiment]]
+name = "baseline"
+flags = "--lr 0.002 --min-lr 0.0002"
+prediction = "AdamW control at the stack learning rate"
+
+[[experiment]]
+name = "stack"
+flags = "--recipe nanochat-muon"
+prediction = "Lower clean BPC than AdamW"
+
+[[experiment]]
+name = "no_softcap"
+compare = "stack"
+flags = "--recipe nanochat-muon --softcap 0"
+prediction = "Similar clean BPC in less time"
+
+[[experiment]]
+name = "muon_lr004"
+compare = "stack"
+flags = "--recipe nanochat-muon --muon-lr 0.04"
+prediction = "Lower clean BPC"
+
+[[experiment]]
+name = "factored128"
+compare = "stack"
+flags = "--recipe nanochat-muon --embed-bottleneck 128"
+prediction = "Similar clean BPC with a smaller head"
+
+[[experiment]]
+name = "agent"
+optional = true
+compare = "stack"
+metric = "score_clean_reply"
+flags = "--recipe nanochat-muon --agent-windows --role-weights tool_result=0"
+prediction = "Lower clean reply BPC"
+
+[[experiment]]
+name = "emb_lr3"
+optional = true
+compare = "stack"
+flags = "--recipe nanochat-muon --emb-lr-mult 3"
+prediction = "Lower clean BPC"
+
+[[experiment]]
+name = "mlp3"
+optional = true
+compare = "stack"
+flags = "--recipe nanochat-muon --mlp-mult 3"
+prediction = "Similar clean BPC in less time"
+
+[[experiment]]
+name = "stack_random"
+optional = true
+compare = "stack"
+flags = "--recipe nanochat-muon --sampling random"
+prediction = "Less coverage and slightly worse clean BPC"

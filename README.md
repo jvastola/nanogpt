@@ -1,0 +1,152 @@
+# nanogpt-chat
+
+A small GPT trained **from scratch** on your own LLM conversation history and code. It runs with PyTorch on
+Apple Silicon (MPS), CUDA, or CPU. It is a learning demo and personal style model, rather than a general
+reasoning assistant.
+
+Your data stays local. `data/`, `out/` and `*.log` are gitignored, and secrets/emails are redacted during prep.
+
+## Quickstart
+
+```bash
+cd nanogpt-chat
+uv sync
+
+# 1. build the dataset. No flags = every local chat source found on this machine.
+uv run python prepare.py
+#    everything, plus session exports and code repos:
+uv run python prepare.py --claude-code --codex --opencode --antigravity \
+    --claude-jsonl "~/Downloads/session-export-*/**/*.jsonl" \
+    --chatgpt ~/Downloads/chatgpt-export/conversations.json \
+    --claude-ai ~/Downloads/claude-export/conversations.json \
+    --code ~/projects/example-project --code ~/projects/another-repo
+less data/sample_chat.txt data/sample_code.txt   # eyeball exactly what the model will see
+
+# 2. train (try the measured Muon recipe and shuffled blocks)
+uv run python train.py --preset tiny                  # quick smoke test
+uv run python train.py --preset small                 # ~14M params
+uv run python train.py --preset small --recipe nanochat-muon --sampling shuffle
+uv run python train.py --resume --max-iters 6000      # keep going
+
+# 3. talk to it
+uv run python chat.py                    # model plays the assistant (thinking shown dimmed)
+uv run python chat.py --role user        # model plays *you*
+uv run python chat.py --raw --prompt "func _physics_process(delta):"   # free-running text / code
+uv run pytest
+```
+
+## Faster training
+
+The `nanochat-muon` recipe combines Muon, QK normalization, a squared-ReLU MLP and a warmup/stable/decay
+schedule. In a 7.3M-parameter, 4.9M-token ablation it reached 1.2165 bits/char, versus 1.6162 for the
+baseline. That result was one seed and needs confirmation at larger model sizes.
+
+`--sampling shuffle` traverses shuffled, non-overlapping token blocks before sampling the same data again.
+On the saved 81.9M-token training configuration, a sampler replay estimates 79.8M distinct token positions
+visited, versus 58.9M with random windows. This measures data coverage, not an established quality gain.
+
+Full evaluations now run every 1,000 steps by default. Set `--eval-every` to choose another interval.
+Evaluation uses its own random generator so changing its cadence does not change the training batches.
+
+## Training on a second Mac
+
+Data prep stays on your main machine (it has the conversation sources). `remote.sh` copies the code and
+`data/` to another Mac over SSH, trains there detached (wrapped in `caffeinate` so it won't sleep), and
+pulls checkpoints back. Keep the remote on macOS: PyTorch's GPU backend (MPS) only exists there, so under
+Asahi Linux training would be CPU-only.
+
+One-time setup on the other Mac:
+1. System Settings → General → Sharing → **Remote Login** on.
+2. Plug it into power. On a fanless Air, leave the lid open, or it may throttle or sleep.
+3. Optional: connect a Thunderbolt/USB4 cable between the Macs. Both get a "Thunderbolt Bridge" network
+   (169.254.x.x) and `.local` names resolve over it. A plain USB-C charging cable won't carry the network;
+   Wi-Fi also works fine, since `data/` is ~100 MB.
+
+To keep all traffic on the cable, use the remote's bridge address instead of its `.local` name (which can
+resolve to Wi-Fi). On the remote, `ifconfig bridge0 | grep inet` shows it, e.g. `169.254.110.85`. If the
+remote has no internet, `setup` notices and routes its downloads through this Mac over the same SSH
+connection (a reverse SOCKS tunnel), so Internet Sharing isn't needed.
+
+```bash
+ssh-copy-id -o IdentitiesOnly=yes you@Other-Mac.local   # run in Terminal.app (it asks for a password)
+export NANOGPT_REMOTE=you@Other-Mac.local
+./remote.sh setup                                   # installs uv + torch there, checks MPS
+./remote.sh train --preset small                    # push code + data, start training
+./remote.sh status                                  # or: ./remote.sh logs
+./remote.sh pull && uv run python chat.py --out out-remote
+./remote.sh stop
+```
+
+## Sources
+
+| source | where | what's kept |
+|---|---|---|
+| Claude Code | `~/.claude/projects/*/*.jsonl` + `*/subagents/*.jsonl` | your prompts, replies, plaintext thinking (most is stored redacted) |
+| Codex | `~/.codex/sessions/**/*.jsonl` | prompts, replies, reasoning summaries (raw reasoning is stored encrypted) |
+| OpenCode | `~/.local/share/opencode/opencode.db` | prompts, replies, full reasoning |
+| Antigravity | `~/.gemini/antigravity/conversations/*.db` (protobuf, decoded without a schema), `brain/*/…/transcript.jsonl`, `brain/*/*.md` | prompts, replies, thinking, plan/task/walkthrough docs. The `conversations/*.pb` files are encrypted and skipped. |
+| ChatGPT / Claude.ai | not stored locally; export from each site's settings | `--chatgpt` / `--claude-ai` with the export's `conversations.json` |
+| code | any git repo via `--code` | git-tracked source/docs; skips `thirdparty/`, binaries, files >256 KB and minified/generated files |
+
+Everything human-visible is kept, and harness-injected context (system reminders, `<environment_context>`,
+AGENTS.md) is dropped. Tool calls and their output are dropped too unless you pass `--tools`, which keeps them
+for Claude Code and Codex (each clipped to `--max-tool-chars`, head + tail):
+
+```
+<|assistant|>
+<|think|>
+...<|/think|>
+let me check
+<|tool_call|>Bash
+command: ls
+description: list files<|/tool_call|><|end|>
+<|tool|>
+README.md<|end|>
+<|assistant|>
+one file<|end|>
+```
+
+Without tools, conversations are formatted as
+
+```
+<|user|>
+...<|end|>
+<|assistant|>
+<|think|>
+...<|/think|>
+...<|end|>
+<|endoftext|>
+```
+
+Code files become `<|file|>repo/path\n<source><|endoftext|>`. Use `--no-thinking` to drop thinking.
+
+## Pipeline
+
+| file | what it does |
+|---|---|
+| `sources.py` | One loader per source (above). |
+| `prepare.py` | Cleans, redacts, dedups and formats. Trains a byte-level BPE tokenizer (8192 tokens by default) on your own corpus, then writes separate `chat` and `code` token streams (`{train,val}_{chat,code}.bin`). |
+| `tokenizer_bench.py` | Compares tokenizers (ours at several vocab sizes, plus open-model tokenizer.json files) by chars/token on your held-out data, with the embedding cost of each vocab size. |
+| `bpc_eval.py` | Scores a checkpoint on val streams, any Claude Code session, or a glob of code files, in nats/token and bits/char (comparable across tokenizers). |
+| `transcript.py` | Renders one Claude Code session as Markdown, plus the exact tokens the model would train on. |
+| `model.py` | Decoder-only transformer: RMSNorm, RoPE, `scaled_dot_product_attention` (causal), GELU MLP, tied embeddings, GPT-2 residual init. |
+| `train.py` | AdamW, warmup + cosine LR, grad clipping. Each batch row samples a stream by `--mix` weight, and eval reports per-stream val loss. Saves `out/ckpt.pt` (with its tokenizer) whenever val loss improves and logs to `out/log.csv`. |
+| `chat.py` | Streams samples with temperature/top-k and stops at `<\|end\|>`. Keeps a rolling chat history inside the context window (`/reset` clears it). |
+
+## Presets (M1, 16 GB, fp32)
+
+| preset | layers × heads × dim | context | params | iters |
+|---|---|---|---|---|
+| tiny | 4×4×256 | 128 | 5.3M | 1500 |
+| small | 6×6×384 | 256 | 13.8M | 3000 |
+| medium | 8×8×512 | 512 | ~30M | 6000 |
+
+Any field can be overridden, e.g. `--n-layer 8 --block-size 512 --batch-size 16`. Throughput on an idle M1
+is roughly 11k tok/s (tiny) and 5k tok/s (small), and much lower when the machine is swapping.
+
+Notes:
+- fp16/bf16 autocast gave no speedup on MPS (bf16 was slower), so training runs in fp32.
+- Watch the train/val gap in the eval lines. When it opens up, stop, raise `--dropout`, or add data.
+- Claude Code deletes transcripts after `cleanupPeriodDays` (default 30). Raise it in
+  `~/.claude/settings.json` to keep accumulating training data.
+- The loss covers both sides of each conversation. Use `chat.py --role` to pick which voice the model plays.
