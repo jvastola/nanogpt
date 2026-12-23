@@ -31,28 +31,39 @@ evaluation noise ~1 point on IFEval.
 
 ## Plan
 
+Follow the [roadmap](../COMPUTE_MULTIPLIERS.md#3-post-training-and-output-quality) for the order of
+experiments and acceptance criteria. Start each preference or reinforcement learning trial
+from the same confirmed SFT checkpoint. Use training prompts only for rewrites, preference pairs
+and reward optimization. Reserve development prompts for selection and sealed test prompts for
+confirmation. Carry the [same split map](../COMPUTE_MULTIPLIERS.md#2-data-quality-and-distribution)
+across stages.
+
 ### Track B first (the realistic win): Qwen3.5-0.8B → your assistant, on the Air in MLX (mlx-lm-lora)
-1. **Baseline evals**: already queued (`evals/run_sota.sh`: IFEval, GSM8K, MMLU-Pro, ARC, HellaSwag, HumanEval, MBPP).
-2. **SFT on your conversations with tool calls** (data-v3 chat stream rendered in Qwen's chat template, loss on
-   assistant + tool-call tokens): makes it *your* agent: your projects, tools, phrasing. Measure on held-out
-   sessions (bits/char), `agent_evals`-style next-tool-call accuracy, and the standard suite (to see what it costs).
+1. **Baseline evaluation.** Match [the adapter runner](../posttrain/run_sft.sh) by running
+   [the evaluator](../evals/run_sota.sh) on the untouched model with `TASKS_ONLY="ifeval gsm8k"`,
+   `LIMIT_SCALE=2.71` and a fresh `EVAL_OUT`. Check the item IDs and counts before comparing scores.
+2. **SFT on conversations with tool calls.** [Build](../posttrain/build_sft.py) and
+   [check](../posttrain/check_sft.py) Qwen chat examples from the original sources. Compare
+   `personal`, `if`, `mix` and `replay` on the same prompts. Record the tokens trained in each
+   final assistant message, including calls. The runner fixes the seed at zero today. Expose
+   the seed for paired confirmation runs.
 3. **On-policy distillation 0.8B ← 9B** (same Qwen tokenizer; both on the Air): student samples on your prompts,
    9B-4bit scores each token. The strongest documented cost/quality trade for small students.
-4. **GRPO with verifiable rewards** (mlx-lm-lora GRPO/DAPO): rewards we can check automatically:
-   - next tool call matches the real one (from held-out sessions),
-   - commit message → diff that applies (and builds/tests where possible in a held-out code repository),
-   - GSM8K as a sanity replication of the 0.8B study.
+4. **GRPO with verifiable rewards.** Compare against SFT on passing samples. Use a task outcome
+   from a training fixture, such as a tool call returning the required fact, a patch passing
+   tests in isolation or the correct answer to a training math problem.
    Keep a KL anchor or mix SFT data to limit the IFEval-style regressions.
 5. **Preference stage, on-policy**: DPO/ORPO with rejected = the model's own failed samples (step 4 gives them
    for free), chosen = the real reply / a passing sample. Plus **FTPO** on any repetition loops.
 6. Then Terminal-Bench on the Air (Docker via colima) for the agentic number.
 
 ### Track A: our 16.9M model (cheap experiments, mostly to learn)
-1. **Agentic SFT**: `sft.py --target assistant` already grades assistant turns; extend to grade tool calls and
-   keep tool results as context. Measure with `agent_evals.py` (next tool call: 26.5% at step 250 → ?).
-2. **Antidoom / FTPO**: `diagnose.py` finds the exact branch tokens where loops start → rejected token there,
-   chosen = the real next token (held-out text) → port the FTPO loss (~40 lines) → measure repetition with
-   `bpc_eval.py --gen` (rep4, loops).
+1. **Agentic SFT.** With `prepare.py --tools`, `sft.py --target assistant` already grades tool calls
+   inside assistant turns and keeps tool results as context. Check the mask on an example and
+   measure both `agent_evals.py` scores and generated task success.
+2. **Antidoom / FTPO.** Use `diagnose.py` to identify loop patterns. Reproduce them on training
+   prompts and pair the token that starts a loop with a verified continuation of the same prefix.
+   Measure repetition with `bpc_eval.py --gen` (rep4, loops) and check that code remains correct.
 3. **Sequence-level KD**: Qwen3.5-2B rewrites the heading-only `<|ultra|>` thinking into real reasoning; SFT on it.
 4. RL at 17M: only on narrow, verifiable formats (tool-name, commit→diff choice); expect little: the 0.8B study and
    nanochat both run RL on models 30-100× larger.

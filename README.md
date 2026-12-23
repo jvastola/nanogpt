@@ -35,6 +35,13 @@ uv run python chat.py --raw --prompt "func _physics_process(delta):"   # free-ru
 uv run pytest
 ```
 
+## Roadmap
+
+The [Nanochat roadmap](COMPUTE_MULTIPLIERS.md) starts with a test of generated answers on unseen
+requests. It lays out how to [curate and mix training data](COMPUTE_MULTIPLIERS.md#2-data-quality-and-distribution)
+and [compare decoding, fine-tuning and preference training](COMPUTE_MULTIPLIERS.md#3-post-training-and-output-quality).
+It also covers faster experiments, JEPA, GPU kernels and FPGA prototypes.
+
 ## Faster training
 
 The `nanochat-muon` recipe combines Muon, QK normalization, a squared-ReLU MLP and a warmup/stable/decay
@@ -46,7 +53,7 @@ On the saved 81.9M-token training configuration, a sampler replay estimates 79.8
 visited, versus 58.9M with random windows. This measures data coverage, not an established quality gain.
 
 Full evaluations now run every 1,000 steps by default. Set `--eval-every` to choose another interval.
-Evaluation uses its own random generator so changing its cadence does not change the training batches.
+Keep the interval fixed for comparisons. The training-loss estimate still advances the training sampler.
 
 ## Training on a second Mac
 
@@ -89,8 +96,8 @@ export NANOGPT_REMOTE=you@Other-Mac.local
 | code | any git repo via `--code` | git-tracked source/docs; skips `thirdparty/`, binaries, files >256 KB and minified/generated files |
 
 Everything human-visible is kept, and harness-injected context (system reminders, `<environment_context>`,
-AGENTS.md) is dropped. Tool calls and their output are dropped too unless you pass `--tools`, which keeps them
-for Claude Code and Codex (each clipped to `--max-tool-chars`, head + tail):
+AGENTS.md) is dropped. Pass `--tools` to keep Claude Code and Codex tool exchanges. Preparation
+preserves complete calls and trims long results to `--max-tool-chars`, keeping the head and tail.
 
 ```
 <|assistant|>

@@ -3,6 +3,11 @@
 How the 8 pretraining streams (chat, code, history, godot, rust, lean, docs, c) should be weighted, and how to
 make the data in them better. Built 2026-12-01; all tools are tested on synthetic data and smoke-run on real data.
 
+Start with the [roadmap's data audit and three training mixes](COMPUTE_MULTIPLIERS.md#2-data-quality-and-distribution).
+Use the wider search below to propose pretraining weights. Confirm them against the same clean
+windows and generated answers. The [post-training plan](COMPUTE_MULTIPLIERS.md#3-post-training-and-output-quality)
+counts supervised assistant tokens separately.
+
 ## The question, stated so it can be answered
 
 "Best mix" only means something against a fixed objective. The objective is **bits/char on fixed held-out
@@ -70,9 +75,9 @@ the public streams with data that is already deduplicated and quality-filtered:
 1. **Near-duplicate removal (MinHash).** The cleaner only drops exact repeats; the personal data is full of
    near-repeats ("ok lets proceed...", "validate them..."). Repeated data is worth less each pass and costs
    capacity (Muennighoff et al. 2023; Hernandez et al. 2022). Keep one or a few per cluster.
-2. **Model-loss filtering.** `score_data.py` already scores every document by the model's own loss; the drop
-   step in `prepare.py` was never implemented. Highest loss = noise (hashes, logs, base64); near-zero loss with
-   a high memorized share = boilerplate. Pick thresholds from the printed examples, then cut.
+2. **Model-loss filtering.** Use `score_data.py --streams chat,code,history,godot,rust,lean,docs,c` to find
+   examples for review. High loss can indicate noise or unfamiliar, useful material. Check very low loss
+   for repeated boilerplate. Measure false rejections by stream before adding a filter to `prepare.py`.
 3. **A learned quality classifier.** `label_docs.py` already collects 1-5 labels from you and Claude. That is
    the FineWeb-Edu recipe at small scale: label a sample, train a small classifier on the labels, filter or
    upweight with it.
