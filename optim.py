@@ -140,11 +140,12 @@ class Combined:
 
 
 def build(model, name: str, lr: float, weight_decay: float, muon_lr: float = 0.02, emb_lr_mult: float = 1.0,
-          muon_batch_size: int = 1):
+          muon_batch_size: int = 1, emb_weight_decay: float | None = None):
     """Returns an optimizer whose groups all carry `base_lr` (the peak LR the schedule scales).
     emb_lr_mult: the token embedding (tied with the head unless --untie) gets lr * emb_lr_mult in its own AdamW
     group (nanochat uses a much higher embedding LR than for matrices)."""
-    emb = [model.wte.weight] if emb_lr_mult != 1.0 else []
+    # Keep old group layouts for checkpoints. Explicit decay isolates LR changes in a sweep.
+    emb = [model.wte.weight] if emb_lr_mult != 1.0 or emb_weight_decay is not None else []
     decay = [p for p in model.parameters() if p.dim() >= 2 and not any(p is e for e in emb)]
     no_decay = [p for p in model.parameters() if p.dim() < 2]
     if name == "adamw":
@@ -163,7 +164,8 @@ def build(model, name: str, lr: float, weight_decay: float, muon_lr: float = 0.0
     else:
         raise ValueError(f"unknown optimizer {name}")
     if emb:
-        emb_opt = torch.optim.AdamW([{"params": emb, "weight_decay": 0.0}], lr=lr * emb_lr_mult, betas=(0.9, 0.95))
+        emb_opt = torch.optim.AdamW([{"params": emb, "weight_decay": emb_weight_decay or 0.0}],
+                                    lr=lr * emb_lr_mult, betas=(0.9, 0.95))
         opt = Combined(*(opt.opts if isinstance(opt, Combined) else [opt]), emb_opt)
     for g in opt.param_groups:
         g["base_lr"] = g["lr"]

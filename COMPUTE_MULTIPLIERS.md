@@ -11,6 +11,10 @@ same prompts, then compare the base with assistant-only supervised fine-tuning (
 same decoder for both. This separates gains we can get today from gains that require training.
 The proposed budgets, distributions and decision thresholds below are starting points for tests.
 
+Use the [training cycle](recipebook/TRAINING_CYCLE.md) to choose between more data, a larger
+base, assistant supervision and verified rollouts. It includes a reproducible AdamW/Muon
+comparison and a [dated review of upstream changes](recipebook/UPSTREAM.md).
+
 ## What to build, in order
 
 | When | Work | First deliverable | Decision |
@@ -177,6 +181,10 @@ total tokens fixed. Check for losses on C and general code in both variants.
   confirm candidates on clean windows and generated answers at `small`.
 
 ## 3. Post-training and output quality
+
+Start with the [in-memory tool-use pilot](recipebook/AGENT_PILOT.md) for a task with a
+deterministic outcome. Score when to avoid a tool, which file to read, how to use the
+returned information and when to stop. Keep the broader chat prompts in the release test.
 
 ### Start with the same weights
 
@@ -347,6 +355,11 @@ fewer tool calls per solved task.
 | Memory limits depth | Use the existing `--recur 1-2x2` on `tiny`. Compare four distinct blocks, four blocks with six executions, and six distinct blocks. | Shared weights save parameter storage relative to six distinct blocks. Count all six executions and activation memory. Test keeping repeated weights resident on the accelerator. |
 
 ## 5. Kernels and GPU hardware
+
+The first [measured M1 scorer](recipebook/METAL_EVAL.md) fuses softcap and per-token
+cross-entropy only during fixed-window evaluation. Its 2.26× isolated gain translated to
+1.10× for a complete 16 × 128 forward pass on synthetic inputs. It is opt-in. Profile
+the body and repeat with the actual Studio configuration before targeting another kernel.
 
 **Available now.** [`ablate.evaluate_model`](ablate.py) and [BPC evaluation](bpc_eval.py) use
 the full context and project only the scored suffix. This halves projected rows for even

@@ -270,11 +270,15 @@ class GPT(nn.Module):
             x = self.emb_norm(x)
         return x
 
-    def head(self, x):
+    def raw_logits(self, x):
+        """Vocabulary projection before optional soft-capping."""
         h = self.ln_f(x)
         if self.emb_down is not None:
             h = self.emb_down(h)
-        logits = self.lm_head(h)
+        return self.lm_head(h)
+
+    def head(self, x):
+        logits = self.raw_logits(x)
         if self.cfg.softcap:
             logits = self.cfg.softcap * torch.tanh(logits / self.cfg.softcap)
         return logits

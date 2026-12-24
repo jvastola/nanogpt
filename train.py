@@ -288,6 +288,7 @@ def parse_args(argv=None, inherited=None):
     ap.add_argument("--doc-aligned", action="store_true", help="training windows start at document boundaries")
     ap.add_argument("--train-cap", type=int, default=0, help="use only the first N tokens of each train stream")
     ap.add_argument("--emb-lr-mult", type=float, default=1.0, help="token-embedding LR = lr x this (own AdamW group)")
+    ap.add_argument("--emb-weight-decay", type=float, help="explicit AdamW embedding decay, including a tied head")
     ap.add_argument("--embed-bottleneck", type=int, default=0, help="factored tied embedding width (0 = off)")
     ap.add_argument("--backout", action="store_true")
     ap.add_argument("--ln-scale", action="store_true")
@@ -329,6 +330,8 @@ def parse_args(argv=None, inherited=None):
         ap.error("model dimensions, batches and step counts must be positive")
     if args.n_embd % (2 * args.n_head):
         ap.error("n-embd must be divisible by twice n-head for rotary attention")
+    if args.emb_weight_decay is not None and not 0 <= args.emb_weight_decay < math.inf:
+        ap.error("embedding weight decay must be finite and nonnegative")
     if args.n_kv_head < 0 or args.n_kv_head and args.n_head % args.n_kv_head:
         ap.error("n-kv-head must divide n-head")
     if min(args.warmup, args.save_every, args.fixed_windows, args.head_chunk_size) < 0:
@@ -392,7 +395,7 @@ def main(argv=None):
     import optim
 
     opt = optim.build(model, args.optimizer, args.lr, args.weight_decay, args.muon_lr, args.emb_lr_mult,
-                      muon_batch_size=args.muon_batch_size)
+                      muon_batch_size=args.muon_batch_size, emb_weight_decay=args.emb_weight_decay)
     if args.resume or branch:
         opt.load_state_dict(ckpt["optim"])
 

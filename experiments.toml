@@ -1,6 +1,7 @@
 # Hypotheses for ablate.py. Each runs [base].flags + its own flags for the same token budget, then gets scored on
 # fixed held-out windows (mix-weighted bits/char, lower is better). Write the prediction BEFORE the run.
 # Background and sources: RESEARCH.md. Add new hypotheses at the end; `ablate.py run` only runs what's not done.
+# For matched LR sweeps, generate a separate plan with optimizer_sweep.py (recipebook/TRAINING_CYCLE.md).
 
 [base]
 # tiny model (4 layers x 256, ctx 128) on data-v3 with the v3 stream mix: 1200 iters x 4096 tokens = 4.9M tokens,

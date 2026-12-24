@@ -4,6 +4,11 @@ Goal: lower **mix-weighted bits/char on fixed held-out windows** for our small m
 time. Inspired by karpathy/autoresearch and trevin-creator/autoresearch-mlx, with written predictions and
 paired-seed statistics so we don't chase noise.
 
+For optimizer selection use the [matched tuning plans](TRAINING_CYCLE.md#tune-the-optimizer).
+Their confirmation seeds are held out from the search. Review the [upstream changes](UPSTREAM.md)
+before a new model size or large training spend. Use clean bits/char for screening and
+require generated-answer and task checks before changing a deployed checkpoint.
+
 ## Ground rules
 1. **One idea per experiment, behind a flag that defaults off.** Never change default behaviour of `model.py` /
    `train.py`: every old checkpoint and every finished result must stay reproducible.

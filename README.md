@@ -1,8 +1,9 @@
 # nanogpt-chat
 
 A small GPT trained **from scratch** on your own LLM conversation history and code. It runs with PyTorch on
-Apple Silicon (MPS), CUDA, or CPU. It is a learning demo and personal style model, rather than a general
-reasoning assistant.
+Apple Silicon (MPS), CUDA, or CPU. The same causal language model can complete code, answer in a chat
+template or propose tool calls. An external runtime supplies observations and executes tools.
+Measure [whole tasks](agent_tasks.py) before relying on the model as an agent.
 
 Your data stays local. `data/`, `out/` and `*.log` are gitignored, and secrets/emails are redacted during prep.
 
@@ -24,7 +25,7 @@ less data/sample_chat.txt data/sample_code.txt   # eyeball exactly what the mode
 
 # 2. train (try the measured Muon recipe and shuffled blocks)
 uv run python train.py --preset tiny                  # quick smoke test
-uv run python train.py --preset small                 # ~14M params
+uv run python train.py --preset small                 # 16.91M with the v3 vocabulary
 uv run python train.py --preset small --recipe nanochat-muon --sampling shuffle
 uv run python train.py --resume --max-iters 6000      # keep going
 
@@ -41,12 +42,17 @@ The [Nanochat roadmap](COMPUTE_MULTIPLIERS.md) starts with a test of generated a
 requests. It lays out how to [curate and mix training data](COMPUTE_MULTIPLIERS.md#2-data-quality-and-distribution)
 and [compare decoding, fine-tuning and preference training](COMPUTE_MULTIPLIERS.md#3-post-training-and-output-quality).
 It also covers faster experiments, JEPA, GPU kernels and FPGA prototypes.
+The [training cycle](recipebook/TRAINING_CYCLE.md) connects those decisions to a matched optimizer
+sweep, fixed-compute model sizing and post-training checks. See the [dated GitHub and paper
+review](recipebook/UPSTREAM.md) for the evidence behind those choices.
 
 ## Faster training
 
 The `nanochat-muon` recipe combines Muon, QK normalization, a squared-ReLU MLP and a warmup/stable/decay
-schedule. In a 7.3M-parameter, 4.9M-token ablation it reached 1.2165 bits/char, versus 1.6162 for the
-baseline. That result was one seed and needs confirmation at larger model sizes.
+schedule with softcap 15. In historical 7.3M-parameter, 4.9M-token runs the plain AdamW
+baseline averaged 1.6162 bits/char across three seeds. On the shared recipe, AdamW scored
+1.3517 and Muon 1.2165 on one seed each. Both used zero dropout. These raw scores still
+need [matched tuning and fresh seeds](recipebook/TRAINING_CYCLE.md#tune-the-optimizer).
 
 `--sampling shuffle` traverses shuffled, non-overlapping token blocks before sampling the same data again.
 On the saved 81.9M-token training configuration, a sampler replay estimates 79.8M distinct token positions
@@ -78,6 +84,8 @@ On the 8 TB SSD, keep each corpus under a separate `data-*` directory and each t
 under its own `out-*` directory. The disk estimate covers the best and latest checkpoints plus
 one temporary replacement. Budget separately for corpora, branch files and other retained runs.
 See [framework benchmarks](recipebook/BENCHMARKS.md) for MLX comparisons and stage timings.
+The [opt-in Metal scorer](recipebook/METAL_EVAL.md) sped up one synthetic M1 evaluation
+forward pass by 1.10× over a passing compiled baseline. Recheck on the Studio before enabling it.
 
 ## Training on a second Mac
 

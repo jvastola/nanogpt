@@ -1,16 +1,18 @@
 # Research map: what to borrow, and in what order
 
-Our setting: a 14–30M-parameter model, about 150M tokens of mixed data (your chat with tool calls, your code, Godot/
-Rust/Lean/Linux source, docs, commit history), trained on M1 Macs (MPS, fp32), one at a time on the Air.
-Everything below is local: repos in `~/corpora/reference/`, papers in `~/corpora/reference/papers/`.
+**24 December 2026.** With a 16,384-token vocabulary, the tied presets span 7.34M to 97.54M
+parameters. Our prepared v3 snapshot has 152.10M training positions across eight streams.
+Start with the [current evidence and pinned revisions](recipebook/UPSTREAM.md) and
+[local decision plan](recipebook/TRAINING_CYCLE.md). The older reading list below includes
+optional checkouts and PDFs that may only be present on the training Mac.
 
 ## Reference repos (`~/corpora/reference/`)
 
 | repo | why it matters here |
 |---|---|
-| **nanochat** (Karpathy) | Closest match: tokenizer → pretrain → SFT → RL → eval, small and readable. Current model recipe in `nanochat/gpt.py`, Muon+AdamW in `nanochat/optim.py`, schedule in `scripts/base_train.py`. Since Jan 2026 it trains only compute-optimal sizes and dropped its separate mid-training stage. |
-| **autoresearch** (Karpathy, Mar 2026) | An agent edits `train.py`, trains for a fixed 5 minutes, keeps the change if val bits/byte improved, repeats overnight. Karpathy reports ~20 changes found at depth 12, all additive and all transferring to depth 24. This is the loop to copy for the Air. |
-| **modded-nanogpt** (Keller Jordan) | The speedrun: where Muon, ReLU², QK-norm, value embeddings, logit soft-capping and U-net skips were proven. Record table = a ranked list of what actually helps. |
+| **nanochat** (Karpathy) | Compare its tokenizer, pretraining, SFT, RL and evaluation. The local recipe predates several upstream optimizer changes. |
+| **autoresearch** (Karpathy) | A fixed-time search with validation bits per byte. Keep a separate confirmation budget. |
+| **modded-nanogpt** (Keller Jordan) | Bundled GPU speedrun records suggest experiments. Measure the contribution of each change here. |
 | nanoGPT | The base our `model.py` came from: useful as a diff to see what changed since. |
 | **regmix**, **olmix** | Choosing stream mix weights by training many tiny proxy models on random mixtures and regressing the result (we have 8 streams and hand-picked weights). |
 | **rho** (Rho-1) | Selective token loss: train only on tokens a reference model says are learnable. We already have reference models and `score_data.py`. |
@@ -32,13 +34,13 @@ Effort: S = an hour or two, M = a day, L = several days. "Where" is the file it 
 Fixed small budget per experiment (e.g. `--preset tiny`, 5–10 min on the Air), one metric (val **bits/char**
 on chat + code, which `train.py` now prints), keep/discard, log everything. Run each technique below as one
 experiment instead of guessing. The Air sits idle between big runs: this turns that into progress.
-Where: new `ablate.py` + a queue file; `train.py` flags for each change.
+Use [ablate.py](ablate.py) for fixed windows and [optimizer_sweep.py](optimizer_sweep.py)
+for matched learning rates. Track training seconds and clean bits/char separately.
 
 ### 2. Muon optimizer for the weight matrices — S/M
-Orthogonalized momentum updates (Newton-Schulz / "Polar Express" iterations) for 2-D weights, AdamW for
-embeddings, head and scalars. The biggest single optimizer change in the speedrun, nanochat and Moonlight.
-Pure PyTorch matmuls, so it runs on MPS (nanochat's version is fused/compiled/distributed; we'd port the
-plain form). Where: `model.configure_optimizer`, `train.py`.
+Implemented in [optim.py](optim.py) with Newton–Schulz updates on 2-D block matrices and
+AdamW on embeddings, head and scalars. [train.py](train.py) passes 0.1 decay by default to
+the matrices. Tune the surrounding recipe before adding more optimizer variants.
 
 ### 3. Modern block details (nanochat `gpt.py`) — S each, test one at a time in the loop
 - **QK-norm** (RMS-normalize q and k): stabilizes training, allows higher learning rates.
@@ -50,16 +52,15 @@ plain form). Where: `model.configure_optimizer`, `train.py`.
 - Zero-init output projections. Where: `model.py`.
 
 ### 4. Warmup–stable–decay schedule with a long decay — S
-Constant learning rate, then a linear decay at the end (nanochat now decays over the last **65%** of steps;
-MiniCPM introduced WSD). Two practical wins for us: a run can be extended without restarting the
-schedule, and one long stable run can branch into several cheap decay runs to compare data mixes for the
-final phase. Where: `train.lr_at`.
+The local recipe warms up, holds the peak, then linearly decays for the last **65%**
+of updates. A [shared prefix](COMPUTE_MULTIPLIERS.md#reuse-a-training-prefix) can test
+different final mixtures. LR and optimizer sweeps must train independent prefixes.
 
 ### 5. Right-size model vs data (Chinchilla, nanochat) — S
-Compute-optimal is roughly 20 tokens per parameter. v3 (16.9M params incl. the 16k vocab) × 82M tokens is
-≈5 tokens/param: under-trained for its size. Options: train 2–3× longer overnight (we have 152M unique
-tokens, and Muennighoff et al. find up to ~4 epochs of repetition costs little), or use a smaller model
-for quick ablations. Decide with the loop, not by hand.
+The historical v3 run used about 4.84 tokens per total parameter. Neither 20 from the
+Chinchilla example nor 12 from nanochat's later sweep determines the local optimum.
+[Compare the token budgets](scaling_plan.py) with and without attention cost, account for
+repeated positions by stream, and compare generated answers after equal-cost SFT.
 
 ### 6. Choose the stream mix with proxies (RegMix → DeMix/OLMix/OP-MIX) — M
 Train ~30–60 tiny models (a few minutes each) on random mix weights over our 8 streams, fit a regression
@@ -119,12 +120,12 @@ Muon is scalable (Moonlight) 2502.16982 · SWE-smith 2504.21798 · daVinci-Dev 2
 | optimizer | idea | evidence | cost |
 |---|---|---|---|
 | **AdamW** (baseline) | per-parameter adaptive steps | Wen et al. 2025 ("Fantastic Pretraining Optimizers"): most claimed speedups over AdamW shrink once its LR is tuned, so tune it first | 2 states/param |
-| **Muon** | orthogonalize the momentum of each weight matrix (Newton-Schulz) | ~1.3x over tuned AdamW below ~0.5B params, ~1.1x at 1.2B (Wen et al.); leads at 1–4x Chinchilla; 1.4–1.7x at 51M in a 2026 overtraining study | 1 state; a few small matmuls per step |
+| **Muon** | orthogonalize matrix momentum with Newton–Schulz | [Matched small-model experiments](https://arxiv.org/abs/2610.21555) favor Muon at equal tokens and AdamW on time-integrated language loss in that implementation | Momentum plus iterative matrix products |
 | **SOAP** | Adam in Shampoo's eigenbasis | overtakes Muon at high data/param ratios (Wen et al.); 35% less wall-clock than AdamW at 360–660M (SOAP paper, shorter schedules) | most memory and compute; not implemented yet: add if Muon wins |
 | **Lion** | sign of interpolated momentum, found by program search | roughly AdamW-quality; smaller LR, larger weight decay | 1 state |
 
-Reading: at our size (≤ 30M, ≤ 1x Chinchilla) the literature says Muon or SOAP should give a real but modest gain over a
-*tuned* AdamW. The ablations test exactly that, with an AdamW LR sweep as the fair baseline.
+The [historical scores](recipebook/TRAINING_CYCLE.md#what-the-old-runs-show) motivate
+a matched retest. There is no established local 1.3× wall-clock gain for Muon.
 
 ## Multi-token prediction (`--mtp`)
 Gloeckle et al. 2024: MTP models are *worse* than next-token baselines at small sizes and better only at scale;

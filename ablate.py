@@ -48,11 +48,16 @@ def load_plan(path: str) -> tuple[dict, list[dict]]:
 
 @torch.no_grad()
 def evaluate_model(model, data: str, streams: list[str], windows: int, device: str, label: str = "fp32",
-                   batch_size: int = 16, head_chunk_size: int = 0) -> dict:
+                   batch_size: int = 16, head_chunk_size: int = 0, *, metal_eval=False) -> dict:
     """Full attention context, but project only scored rows. Bound vocabulary scratch space independently."""
     model.eval()
     out = {}
     T = model.cfg.block_size
+    if metal_eval:
+        if (torch.device(device).type != "mps" or model.cfg.softcap != 15.0 or
+                model.cfg.vocab_size > 16384 or not hasattr(torch.mps, "compile_shader")):
+            raise ValueError("--metal-eval needs MPS with compile_shader, softcap 15 and vocabulary <=16384")
+        from metal_eval import capped_loss
     for g, batch in fixed_windows(data, streams, T, windows).items():
         losses = []
         for i in range(0, len(batch.x), batch_size):
@@ -61,6 +66,9 @@ def evaluate_model(model, data: str, streams: list[str], windows: int, device: s
             h = model.hidden(x)[:, T // 2:].flatten(0, 1)
             size = head_chunk_size or len(y)
             for j in range(0, len(y), size):
+                if metal_eval:
+                    losses.append(capped_loss(model.raw_logits(h[j:j+size]), y[j:j+size]))
+                    continue
                 logits = model.head(h[j:j+size])
                 losses.append(F.cross_entropy(logits.float(), y[j:j+size], reduction="none"))
                 del logits
@@ -71,7 +79,7 @@ def evaluate_model(model, data: str, streams: list[str], windows: int, device: s
 
 @torch.no_grad()
 def fixed_eval(ckpt_dir: str, data: str, streams: list[str], windows: int, device: str, quantize=True,
-               batch_size=16, head_chunk_size=0) -> dict:
+               batch_size=16, head_chunk_size=0, *, metal_eval=False) -> dict:
     from model import GPT, GPTConfig
 
     ckpt = torch.load(os.path.join(ckpt_dir, "ckpt.pt"), map_location="cpu")
@@ -83,7 +91,8 @@ def fixed_eval(ckpt_dir: str, data: str, streams: list[str], windows: int, devic
         model.load_state_dict(ckpt["model"])
         if bits:
             model.quantize_weights_(bits)
-        out.update(evaluate_model(model.to(device), data, streams, windows, device, label, batch_size, head_chunk_size))
+        out.update(evaluate_model(model.to(device), data, streams, windows, device, label, batch_size, head_chunk_size,
+                                  metal_eval=metal_eval))
     return out
 
 
@@ -115,12 +124,14 @@ def apply_target(base: dict, recs: list[dict]) -> str | None:
     return base["target"]
 
 
-def run_id(flags, windows, quantize):
+def run_id(flags, windows, quantize, metal_eval=False):
     """Disallow reusing a name/seed after changing its code, data or scoring budget."""
     from train import parse_args
 
     args = parse_args(shlex.split(flags))
     key = hashlib.sha256(json.dumps([vars(args), windows, quantize], sort_keys=True).encode())
+    if metal_eval:
+        key.update((Path(HERE) / "metal_eval.py").read_bytes())
     for name in ("train.py", "model.py", "optim.py", "ablate.py", "fixed_windows.py", "compute_runtime.py",
                  "run_state.py", "prepare.py"):
         key.update((Path(HERE) / name).read_bytes())
@@ -150,10 +161,11 @@ def run(args):
         if e.get("optional") and not args.only:
             continue
         name = e["name"]
-        ids[name] = run_id(f"{base['flags']} {e.get('flags', '')}", args.windows, quantize)
+        ids[name] = run_id(f"{base['flags']} {e.get('flags', '')}", args.windows, quantize, args.metal_eval)
         if any(runs != {ids[name]} for (prior, _), runs in done.items() if prior == name):
             raise SystemExit(f"Stale or incompatible results for {name}. Use a fresh --results-dir.")
-        for seed in range(max(e.get("seeds", 1), extra.get(e["name"], 0))):
+        first = e.get("seed_start", 0)
+        for seed in range(first, first + max(e.get("seeds", 1), extra.get(e["name"], 0))):
             jobs.append((e, seed))
     if args.only:
         keep = set(args.only.split(","))
@@ -186,7 +198,7 @@ def run(args):
         eval_start = time.time()
         try:
             m = fixed_eval(ckpt_dir, data, list(mix), args.windows, run_info["device"], quantize,
-                           min(16, resolved["batch_size"]), resolved["head_chunk_size"])
+                           min(16, resolved["batch_size"]), resolved["head_chunk_size"], metal_eval=args.metal_eval)
         except (SystemExit, Exception) as err:  # one bad evaluation must not kill the rest of the queue
             print(f"   !! evaluation failed: {err}", flush=True)
             failures.append(log.name)
@@ -195,7 +207,8 @@ def run(args):
         params = m.pop("params")
         rec = {"name": e["name"], "seed": seed, "flags": e.get("flags", ""), "base": base["flags"],
                "run_id": ids[e["name"]], "resolved": resolved, "device": run_info["device"],
-               "revision": run_info["revision"], "windows": args.windows, "fixed_eval_seconds": time.time() - eval_start,
+               "revision": run_info["revision"], "windows": args.windows, "metal_eval": args.metal_eval,
+               "fixed_eval_seconds": time.time() - eval_start,
                "train_seconds": run_info["train_seconds"], "total_seconds": time.time() - t0,
                "hypothesis": e.get("hypothesis", ""), "prediction": e.get("prediction", ""),
                "metrics": m, "score": weighted(m, mix), "score_int4": weighted(m, mix, "int4") if quantize else None,
@@ -236,11 +249,12 @@ def report(args):
              f"Objective weighting: {target or 'training mix'}. Lower bits/char is better.",
              "Clean excludes complete scored suffixes found verbatim in any training stream. "
              "Reply includes only assistant and tool-call tokens. A dash means no measurement.", "",
-             "| experiment | runs | score | clean | reply | clean reply | int4 | params | min | prediction |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
+             "| experiment | runs | score | clean | reply | clean reply | int4 | train s | params | min | prediction |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
     for name in sorted(by, key=lambda n: order.get(n, 999)):
         rs = by[name]
-        cells = [cell(rs, k) for k in ("score", "score_clean", "score_reply", "score_clean_reply", "score_int4")]
+        cells = [cell(rs, k) for k in ("score", "score_clean", "score_reply", "score_clean_reply", "score_int4",
+                                       "train_seconds")]
         lines.append(f"| {name} | {len(rs)} | " + " | ".join(cells) +
                      f" | {rs[0]['params']/1e6:.2f}M | {np.mean([r['minutes'] for r in rs]):.1f} | "
                      f"{rs[0].get('prediction', '')} |")
@@ -323,6 +337,7 @@ def main():
     ap.add_argument("--shard", help="i/n: run every n-th job starting at i (split the queue across machines)")
     ap.add_argument("--windows", type=int, default=120, help="fixed eval windows per stream")
     ap.add_argument("--keep-checkpoints", action="store_true")
+    ap.add_argument("--metal-eval", action="store_true", help="opt in to MPS FP32 softcap-15 fixed scoring")
     ap.add_argument("--seeds", type=int, default=3, help="confirm: total seeds per winner")
     ap.add_argument("--margin", type=float, default=0.5, help="confirm: re-run if Δ < -margin x noise band")
     args = ap.parse_args()

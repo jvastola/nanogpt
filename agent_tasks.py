@@ -10,7 +10,7 @@ import json
 import random
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 
@@ -96,14 +96,42 @@ def greedy_policy(model, tok):
     return reply
 
 
-def evaluate(reply, split, per_kind):
+def reword(task):
+    """Same fixtures and tool spec, different instructions. Only used at evaluation."""
+    if not task.reads:
+        prompt = f"Copy this number without any tools or extra words: {task.answer}"
+    else:
+        action = "Open" if len(task.reads) == 1 else "Start at the index and follow the link in"
+        prompt = f"{action} {task.reads[0]}. Return just the number you find. {TOOL}"
+    return replace(task, prompt=prompt)
+
+
+def add_decoy(task, first):
+    """A plausible but irrelevant file. Counterbalance which filename comes first."""
+    n = int(task.reads[0][1:-4]) if task.reads else int(task.answer[-4:])
+    while True:
+        n = 1000 + (n - 1000 + 1) % 9000
+        filename = f"f{n}.txt"
+        if filename not in task.files:
+            break
+    extra = f"Ignore {filename}."
+    prompt = f"{extra} {task.prompt}" if first else f"{task.prompt} {extra}"
+    return replace(task, prompt=prompt, files={**task.files, filename: "unrelated"})
+
+
+def evaluate(reply, split, per_kind, paraphrase=False, decoy=False):
     counts = {}
-    for task in fixtures(split, per_kind):
+    for i, task in enumerate(fixtures(split, per_kind)):
+        if paraphrase:
+            task = reword(task)
+        if decoy:
+            task = add_decoy(task, first=i % 2 == 0)
         outcome = episode(task, reply)
         counts.setdefault(task.kind, Counter())[outcome] += 1
     passed = sum(c["pass"] for c in counts.values())
     total = sum(c.total() for c in counts.values())
-    return dict(split=split, passed=passed, total=total, success=passed / total, outcomes=counts)
+    return dict(split=split, paraphrase=paraphrase, decoy=decoy,
+                passed=passed, total=total, success=passed / total, outcomes=counts)
 
 
 def main():
@@ -113,12 +141,14 @@ def main():
     ap.add_argument("--device", choices=("cpu", "mps", "cuda"))
     ap.add_argument("--split", choices=("dev", "test"), default="dev")
     ap.add_argument("--per-kind", type=int, default=8)
+    ap.add_argument("--paraphrase", action="store_true", help="use alternate wording on identical tasks")
+    ap.add_argument("--decoy", action="store_true", help="add a filename the model should ignore")
     args = ap.parse_args()
     if not 1 <= args.per_kind <= 100:
         ap.error("--per-kind must be in 1..100")
     device = pick_device(args.device)
     model, tok, ckpt = load(args.out, args.data, device)
-    scores = evaluate(greedy_policy(model, tok), args.split, args.per_kind)
+    scores = evaluate(greedy_policy(model, tok), args.split, args.per_kind, args.paraphrase, args.decoy)
     print(json.dumps(dict(scores, checkpoint=args.out, iteration=ckpt.get("iter"), device=device,
                           max_tokens_per_turn=MAX_TOKENS), indent=2))
 
