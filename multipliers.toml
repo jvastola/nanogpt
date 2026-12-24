@@ -3,7 +3,8 @@
 # Use --only agent,emb_lr3,mlp3,stack_random to run the optional probes.
 [base]
 flags = "--data data-v3 --preset tiny --max-iters 1200 --warmup 100 --eval-every 1200 --eval-iters 10 --dropout 0 --sampling shuffle --mix chat=0.40,code=0.10,history=0.12,godot=0.08,rust=0.08,lean=0.08,docs=0.09,c=0.05"
-results_dir = "ablations-multipliers"
+results_dir = "ablations-multipliers-v2"
+target = "chat=0.40,code=0.10,history=0.12,godot=0.08,rust=0.08,lean=0.08,docs=0.09,c=0.05"
 quantize = false
 metric = "score_clean"
 
@@ -63,3 +64,38 @@ optional = true
 compare = "stack"
 flags = "--recipe nanochat-muon --sampling random"
 prediction = "Less coverage and slightly worse clean BPC"
+
+[[experiment]]
+name = "batched_muon"
+optional = true
+compare = "stack"
+flags = "--recipe nanochat-muon --muon-batch-size 4"
+prediction = "Fewer small optimizer launches with comparable clean BPC"
+
+[[experiment]]
+name = "chunked_head"
+optional = true
+compare = "stack"
+flags = "--recipe nanochat-muon --head-chunk-size 1024"
+prediction = "Less peak logit memory at the cost of recomputing the projection"
+
+[[experiment]]
+name = "gqa_2"
+optional = true
+compare = "stack"
+flags = "--recipe nanochat-muon --n-kv-head 2"
+prediction = "Half as many cached K/V elements at four query heads, check reply BPC"
+
+[[experiment]]
+name = "shared_depth"
+optional = true
+compare = "stack"
+flags = "--recipe nanochat-muon --recur 1-2x2"
+prediction = "More depth at the original parameter count, check extra step cost"
+
+[[experiment]]
+name = "dense_depth"
+optional = true
+compare = "shared_depth"
+flags = "--recipe nanochat-muon --n-layer 6"
+prediction = "Control for six block executions with independent weights"

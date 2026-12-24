@@ -37,17 +37,18 @@ def score(model, ids: list[int] | np.ndarray, device: str, max_windows: int, bat
     starts = list(range(0, len(ids) - T - 1, T // 2))
     if len(starts) > max_windows:
         starts = sorted(random.Random(0).sample(starts, max_windows))
-    total, n = 0.0, 0
+    sums, n = [], 0
     for i in range(0, len(starts), batch):
         s = starts[i : i + batch]
         x = torch.from_numpy(np.stack([ids[a : a + T] for a in s])).to(device)
-        y = torch.from_numpy(np.stack([ids[a + 1 : a + 1 + T] for a in s])).to(device)
-        logits, _ = model(x, y)  # with targets the model returns logits for every position
-        logp = torch.log_softmax(logits[:, T // 2 :].float(), -1)
-        nll = -logp.gather(-1, y[:, T // 2 :, None]).squeeze(-1)
-        total += nll.sum().item()
+        y = torch.from_numpy(np.stack([ids[a + 1 + T // 2 : a + 1 + T] for a in s])).to(device)
+        logits = model.head(model.hidden(x)[:, T // 2 :])
+        logp = torch.log_softmax(logits.float(), -1)
+        nll = -logp.gather(-1, y[..., None]).squeeze(-1)
+        sums.append(nll.sum())
         n += nll.numel()
-    return total, n
+        del logits, logp
+    return (sum(torch.stack(sums).tolist()) if sums else 0.0), n
 
 
 def report(name: str, model, tok, ids, n_chars: int, device: str, max_windows: int) -> dict:
@@ -77,6 +78,7 @@ def main():
                     help="generation eval: N held-out user turns, every sampler, repetition vs the real replies")
     ap.add_argument("--samplers", default="topk,reppen,minp,dry")
     ap.add_argument("--gen-tokens", type=int, default=160)
+    ap.add_argument("--kv-cache", action="store_true", help="reuse attention keys and values during generation")
     args = ap.parse_args()
 
     device = pick_device(args.device)
@@ -113,7 +115,7 @@ def main():
         cfg = SP.SamplerConfig.preset("dry", breakers=stops)
         for p in prompts:
             ids = tok.encode(f"{P.USER}\n{p}{P.END}\n{P.ASSISTANT}\n").ids
-            out = [t for t in SP.generate(model, ids, 160, cfg, stops) if t not in stops]
+            out = [t for t in SP.generate(model, ids, 160, cfg, stops, use_cache=args.kv_cache) if t not in stops]
             print(f"\n> {p}\n{pretty(tok.decode(out, skip_special_tokens=False)).strip()}")
 
 
@@ -139,7 +141,8 @@ def gen_eval(model, tok, args, stops):
         stats = []
         for user, _ in pairs:
             ids = tok.encode(f"{P.USER}\n{user}{P.END}\n{P.ASSISTANT}\n").ids[-(model.cfg.block_size // 2):]
-            out = [t for t in SP.generate(model, ids, args.gen_tokens, cfg, stops) if t not in stops]
+            out = [t for t in SP.generate(model, ids, args.gen_tokens, cfg, stops, use_cache=args.kv_cache)
+                   if t not in stops]
             stats.append({**SP.repetition_stats(tok.decode(out)), "len": len(out)})
         rows[name] = stats
     print(f"\ngeneration eval: {len(pairs)} held-out user turns, up to {args.gen_tokens} tokens each")

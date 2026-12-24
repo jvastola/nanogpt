@@ -20,6 +20,8 @@ import re
 import torch
 import torch.nn.functional as F
 
+from model import KVCache
+
 
 @dataclass
 class SamplerConfig:
@@ -89,19 +91,9 @@ def sample(logits: torch.Tensor, ctx: list[int], cfg: SamplerConfig) -> int:
     return int(torch.multinomial(probs, 1).item())
 
 
-@torch.no_grad()
-def generate(model, ids: list[int], max_new: int, cfg: SamplerConfig, stop_ids=()):
+def generate(model, ids: list[int], max_new: int, cfg: SamplerConfig, stop_ids=(), *, use_cache=False):
     """Yields new token ids; stops after yielding a stop id."""
-    device = next(model.parameters()).device
-    ctx = list(ids)
-    for _ in range(max_new):
-        x = torch.tensor([ctx[-model.cfg.block_size :]], device=device)
-        logits, _ = model(x)
-        t = sample(logits[0, -1], ctx, cfg)
-        ctx.append(t)
-        yield t
-        if t in stop_ids:
-            return
+    yield from generate_constrained(model, ids, max_new, cfg, stop_ids, use_cache=use_cache)
 
 
 def repetition_stats(text: str) -> dict:
@@ -203,13 +195,16 @@ class ToolCallConstraint:
 
 
 @torch.no_grad()
-def generate_constrained(model, ids: list[int], max_new: int, cfg: SamplerConfig, stop_ids=(), constraint=None):
+def generate_constrained(model, ids: list[int], max_new: int, cfg: SamplerConfig, stop_ids=(),
+                         constraint=None, *, use_cache=False):
     """generate() with an optional ToolCallConstraint applied before sampling."""
     device = next(model.parameters()).device
     ctx = list(ids)
+    cache = KVCache(model.cfg.block_size) if use_cache else None
     for _ in range(max_new):
-        x = torch.tensor([ctx[-model.cfg.block_size :]], device=device)
-        logits, _ = model(x)
+        width = cache.input_length if use_cache else model.cfg.block_size
+        x = torch.tensor([ctx[-width:]], device=device)
+        logits = model.decode_logits(x, cache) if use_cache else model(x)[0]
         raw = logits[0, -1].float()
         if constraint is not None:
             raw = constraint.mask(ctx, raw)

@@ -120,6 +120,8 @@ class MLXTrainer:
     def __init__(self, initial, args):
         self.device = "cpu" if args.cpu else "gpu"
         mx.set_default_device(mx.cpu if args.cpu else mx.gpu)
+        if not args.cpu:
+            mx.reset_peak_memory()
         self.initial = initial
         self.model = GPT(initial)
         self.lr = args.lr
@@ -145,17 +147,26 @@ class MLXTrainer:
 
         self.update = update
 
-    def step(self, x, y, scale):
+    def step(self, x, y, scale, profile=None):
+        x, y = mx.array(x.numpy(), dtype=mx.int32), mx.array(y.numpy(), dtype=mx.int32)
+        if profile:
+            mx.eval(x, y)
+            profile("transfer")
         self.opt.learning_rate = self.lr * scale
         if self.muon:
             self.opt.optimizers[0].learning_rate = self.muon_lr * scale
-        loss = self.update(mx.array(x.numpy(), dtype=mx.int32), mx.array(y.numpy(), dtype=mx.int32))
+        loss = self.update(x, y)
         mx.async_eval(self.state, loss)
+        if profile:
+            profile("compiled_update")
         return loss
 
     def sync(self):
         mx.eval(self.state)
         mx.synchronize()
+
+    def memory_stats(self):
+        return {"peak_device_bytes": mx.get_peak_memory()} if self.device == "gpu" else {}
 
     @torch.no_grad()
     def torch_model(self):

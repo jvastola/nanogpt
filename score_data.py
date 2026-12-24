@@ -28,7 +28,8 @@ from train import pick_device
 
 
 @torch.no_grad()
-def score_docs(model, ids: np.ndarray, eot: int, max_tokens: int, device: str, batch: int = 32):
+def score_docs(model, ids: np.ndarray, eot: int, max_tokens: int, device: str, batch: int = 32,
+               *, head_chunk_size: int = 0):
     T = model.cfg.block_size
     cuts = np.flatnonzero(ids == eot) + 1
     starts = np.concatenate([[0], cuts[:-1]])
@@ -50,11 +51,15 @@ def score_docs(model, ids: np.ndarray, eot: int, max_tokens: int, device: str, b
             seg = torch.from_numpy(ids[s:e].astype(np.int64))
             x[j, : len(seg) - 1] = seg[:-1]
             y[j, : len(seg) - 1] = seg[1:]
-        logits, _ = model(x.to(device), y.to(device))
-        loss = F.cross_entropy(logits.transpose(1, 2), y.to(device), ignore_index=-1, reduction="none").cpu()
-        valid = y >= 0
-        for j, (d, _, _) in enumerate(part):
-            lj = loss[j][valid[j]]
+        # Gather valid rows before projection. Padding never enters the head.
+        valid = (y.flatten() != -1).nonzero().flatten()
+        states = model.hidden(x.to(device)).flatten(0, 1).index_select(0, valid.to(device))
+        labels = y.flatten().index_select(0, valid).to(device)
+        chunk = head_chunk_size or labels.numel()
+        loss = torch.cat([F.cross_entropy(model.head(h), t, reduction="none")
+                          for h, t in zip(states.split(chunk), labels.split(chunk))]).cpu()
+        lengths = [e - s - 1 for _, s, e in part]
+        for (d, _, _), lj in zip(part, loss.split(lengths)):
             loss_sum[d] += lj.sum().item()
             n_tok[d] += lj.numel()
             memo[d] += (lj < 0.05).sum().item()
@@ -68,8 +73,11 @@ def main():
     ap.add_argument("--device", default=None)
     ap.add_argument("--streams", default="chat,code")
     ap.add_argument("--max-tokens", type=int, default=1024, help="score at most this many tokens per document")
+    ap.add_argument("--head-chunk-size", type=int, default=0, help="maximum rows per vocabulary projection (0 disables)")
     ap.add_argument("--examples", type=int, default=6)
     args = ap.parse_args()
+    if args.head_chunk_size < 0:
+        ap.error("--head-chunk-size must be nonnegative")
 
     device = pick_device(args.device)
     model, tok, ckpt = load(args.out, args.data, device)
@@ -78,7 +86,8 @@ def main():
     with open(path_out, "w") as f:
         for stream in args.streams.split(","):
             ids = np.fromfile(os.path.join(args.data, f"train_{stream}.bin"), dtype=np.uint16)
-            starts, cuts, loss, memo, n = score_docs(model, ids, eot, args.max_tokens, device)
+            starts, cuts, loss, memo, n = score_docs(model, ids, eot, args.max_tokens, device,
+                                                   head_chunk_size=args.head_chunk_size)
             ok = n > 16
             q = np.percentile(loss[ok], [1, 5, 25, 50, 75, 95, 99])
             print(f"\n{stream}: {ok.sum():,} docs scored. mean loss percentiles 1/5/25/50/75/95/99: "

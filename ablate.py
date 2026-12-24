@@ -20,9 +20,11 @@ down with a prediction *before* the run, and the report scores the prediction.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
+from pathlib import Path
 from fixed_windows import fixed_windows
 import shlex
 import socket
@@ -45,27 +47,31 @@ def load_plan(path: str) -> tuple[dict, list[dict]]:
 
 
 @torch.no_grad()
-def evaluate_model(model, data: str, streams: list[str], windows: int, device: str, label: str = "fp32") -> dict:
-    """One forward pass and one CE per batch, shared by every metric."""
+def evaluate_model(model, data: str, streams: list[str], windows: int, device: str, label: str = "fp32",
+                   batch_size: int = 16, head_chunk_size: int = 0) -> dict:
+    """Full attention context, but project only scored rows. Bound vocabulary scratch space independently."""
     model.eval()
     out = {}
     T = model.cfg.block_size
     for g, batch in fixed_windows(data, streams, T, windows).items():
         losses = []
-        for i in range(0, len(batch.x), 16):
-            x = torch.from_numpy(batch.x[i:i+16]).to(device)
-            y = torch.from_numpy(batch.y[i:i+16]).to(device)
-            logits, _ = model(x, return_all_logits=True)
-            lp = F.cross_entropy(logits[:, T // 2:].reshape(-1, logits.size(-1)).float(),
-                                 y.reshape(-1), reduction="none")
-            losses.append(lp.reshape_as(y).cpu().numpy())
-            del logits
-        out.update(batch.scores(g, np.concatenate(losses), label))
+        for i in range(0, len(batch.x), batch_size):
+            x = torch.from_numpy(batch.x[i:i+batch_size]).to(device)
+            y = torch.from_numpy(batch.y[i:i+batch_size]).to(device).flatten()
+            h = model.hidden(x)[:, T // 2:].flatten(0, 1)
+            size = head_chunk_size or len(y)
+            for j in range(0, len(y), size):
+                logits = model.head(h[j:j+size])
+                losses.append(F.cross_entropy(logits.float(), y[j:j+size], reduction="none"))
+                del logits
+        nll = torch.cat(losses).reshape(batch.y.shape).cpu().numpy()
+        out.update(batch.scores(g, nll, label))
     return out
 
 
 @torch.no_grad()
-def fixed_eval(ckpt_dir: str, data: str, streams: list[str], windows: int, device: str, quantize=True) -> dict:
+def fixed_eval(ckpt_dir: str, data: str, streams: list[str], windows: int, device: str, quantize=True,
+               batch_size=16, head_chunk_size=0) -> dict:
     from model import GPT, GPTConfig
 
     ckpt = torch.load(os.path.join(ckpt_dir, "ckpt.pt"), map_location="cpu")
@@ -77,7 +83,7 @@ def fixed_eval(ckpt_dir: str, data: str, streams: list[str], windows: int, devic
         model.load_state_dict(ckpt["model"])
         if bits:
             model.quantize_weights_(bits)
-        out.update(evaluate_model(model.to(device), data, streams, windows, device, label))
+        out.update(evaluate_model(model.to(device), data, streams, windows, device, label, batch_size, head_chunk_size))
     return out
 
 
@@ -109,27 +115,44 @@ def apply_target(base: dict, recs: list[dict]) -> str | None:
     return base["target"]
 
 
-def parse_mix(flags: str) -> dict:
-    a = shlex.split(flags)
-    spec = a[a.index("--mix") + 1] if "--mix" in a else "chat=0.7,code=0.3"
-    return {k: float(v) for k, v in (kv.split("=") for kv in spec.split(","))}
+def run_id(flags, windows, quantize):
+    """Disallow reusing a name/seed after changing its code, data or scoring budget."""
+    from train import parse_args
+
+    args = parse_args(shlex.split(flags))
+    key = hashlib.sha256(json.dumps([vars(args), windows, quantize], sort_keys=True).encode())
+    for name in ("train.py", "model.py", "optim.py", "ablate.py", "fixed_windows.py", "compute_runtime.py",
+                 "run_state.py", "prepare.py"):
+        key.update((Path(HERE) / name).read_bytes())
+    root = Path(HERE) / args.data
+    for p in sorted([*root.glob("*.bin"), root / "meta.json", root / "tokenizer.json"]):
+        if p.exists():
+            stat = p.stat()
+            key.update(repr((p.name, stat.st_size, stat.st_mtime_ns)).encode())
+    return key.hexdigest()
 
 
 def run(args):
     base, exps = load_plan(args.plan)
     os.makedirs(OUT, exist_ok=True)
     results_path = os.path.join(OUT, f"results-{socket.gethostname().split('.')[0]}.jsonl")
-    done = set()
+    done = {}
     for f in os.listdir(OUT):
         if f.startswith("results") and f.endswith(".jsonl"):
             for line in open(os.path.join(OUT, f)):
                 r = json.loads(line)
-                done.add((r["name"], r["seed"]))
+                done.setdefault((r["name"], r["seed"]), set()).add(r.get("run_id"))
     jobs = []
+    ids = {}
+    quantize = base.get("quantize", True) if args.quantize is None else args.quantize
     extra = getattr(args, "extra_seeds", {})
     for e in exps:
         if e.get("optional") and not args.only:
             continue
+        name = e["name"]
+        ids[name] = run_id(f"{base['flags']} {e.get('flags', '')}", args.windows, quantize)
+        if any(runs != {ids[name]} for (prior, _), runs in done.items() if prior == name):
+            raise SystemExit(f"Stale or incompatible results for {name}. Use a fresh --results-dir.")
         for seed in range(max(e.get("seeds", 1), extra.get(e["name"], 0))):
             jobs.append((e, seed))
     if args.only:
@@ -140,10 +163,7 @@ def run(args):
         jobs = [j for k, j in enumerate(jobs) if k % n == i]
     jobs = [j for j in jobs if (j[0]["name"], j[1]) not in done]
     print(f"{len(jobs)} runs to do -> {results_path}", flush=True)
-    from train import pick_device
-
-    device = pick_device(None)
-    quantize = base.get("quantize", True) if args.quantize is None else args.quantize
+    failures = []
     for e, seed in jobs:
         flags = f"{base['flags']} {e.get('flags', '')}"
         ckpt_dir = os.path.join(OUT, "runs", f"{e['name']}-s{seed}")
@@ -153,22 +173,30 @@ def run(args):
         t0 = time.time()
         os.makedirs(os.path.join(OUT, "runs"), exist_ok=True)
         log = open(os.path.join(OUT, "runs", f"{e['name']}-s{seed}.log"), "w")
-        rc =subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE).returncode
+        rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE).returncode
         log.close()
-        minutes = (time.time() - t0) / 60
         if rc != 0 or not os.path.exists(os.path.join(ckpt_dir, "ckpt.pt")):
             print(f"   !! failed (exit {rc}), see {log.name}", flush=True)
+            failures.append(log.name)
             continue
-        a = shlex.split(flags)
-        data = a[a.index("--data") + 1] if "--data" in a else "data"
-        mix = parse_mix(flags)
+        run_info = json.loads((Path(ckpt_dir) / "run.json").read_text())
+        resolved = run_info["args"]
+        data = os.path.join(HERE, resolved["data"])
+        mix = run_info["mix"]
+        eval_start = time.time()
         try:
-            m = fixed_eval(ckpt_dir, data, list(mix), args.windows, device, quantize)
+            m = fixed_eval(ckpt_dir, data, list(mix), args.windows, run_info["device"], quantize,
+                           min(16, resolved["batch_size"]), resolved["head_chunk_size"])
         except (SystemExit, Exception) as err:  # one bad evaluation must not kill the rest of the queue
             print(f"   !! evaluation failed: {err}", flush=True)
+            failures.append(log.name)
             continue
+        minutes = (time.time() - t0) / 60
         params = m.pop("params")
         rec = {"name": e["name"], "seed": seed, "flags": e.get("flags", ""), "base": base["flags"],
+               "run_id": ids[e["name"]], "resolved": resolved, "device": run_info["device"],
+               "revision": run_info["revision"], "windows": args.windows, "fixed_eval_seconds": time.time() - eval_start,
+               "train_seconds": run_info["train_seconds"], "total_seconds": time.time() - t0,
                "hypothesis": e.get("hypothesis", ""), "prediction": e.get("prediction", ""),
                "metrics": m, "score": weighted(m, mix), "score_int4": weighted(m, mix, "int4") if quantize else None,
                "score_clean": weighted(m, mix, "clean") if all(f"clean_{g}" in m for g in mix) else None,
@@ -182,6 +210,8 @@ def run(args):
         if not args.keep_checkpoints:
             os.remove(os.path.join(ckpt_dir, "ckpt.pt"))
     report(args)
+    if failures:
+        raise SystemExit(f"{len(failures)} failed run(s). See {', '.join(failures)}")
 
 
 def report(args):

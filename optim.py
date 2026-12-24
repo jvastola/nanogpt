@@ -20,38 +20,79 @@ import torch
 
 @torch.no_grad()
 def newton_schulz(G: torch.Tensor, steps: int = 5) -> torch.Tensor:
-    """Approximately orthogonalize G (the quintic iteration from modded-nanogpt), in fp32."""
+    """Orthogonalize one matrix or a stack of equal-size matrices, independently in fp32."""
     a, b, c = 3.4445, -4.7750, 2.0315
     X = G.float()
-    X = X / (X.norm() + 1e-7)
-    transpose = X.size(0) > X.size(1)
+    batched = X.ndim == 3
+    norm = torch.linalg.vector_norm(X, dim=(-2, -1), keepdim=True) if batched else X.norm()
+    X = X / (norm + 1e-7)
+    transpose = X.size(-2) > X.size(-1)
     if transpose:
-        X = X.T
+        X = X.mT
     for _ in range(steps):
-        A = X @ X.T
-        X = a * X + (b * A + c * A @ A) @ X
-    return X.T if transpose else X
+        A = X @ X.mT
+        if batched:
+            # Fold the scalar multiplies and adds into the two batch products.
+            B = torch.baddbmm(A, A, A, beta=b, alpha=c)
+            X = torch.baddbmm(X, B, X, beta=a)
+        else:
+            X = a * X + (b * A + c * A @ A) @ X
+    return X.mT if transpose else X
 
 
 class Muon(torch.optim.Optimizer):
-    def __init__(self, params, lr=0.02, momentum=0.95, nesterov=True, ns_steps=5, weight_decay=0.0):
+    """Batch at most batch_size matrices per iteration. One uses the original scalar path."""
+
+    def __init__(self, params, lr=0.02, momentum=0.95, nesterov=True, ns_steps=5, weight_decay=0.0, batch_size=1):
+        if not isinstance(batch_size, int) or batch_size < 1:
+            raise ValueError("Muon batch_size must be a positive integer")
+        # A runtime memory limit, independent of the checkpoint's optimizer state.
+        self.batch_size = batch_size
         super().__init__(params, dict(lr=lr, momentum=momentum, nesterov=nesterov, ns_steps=ns_steps,
                                       weight_decay=weight_decay))
+
+    def _direction(self, p, group):
+        state = self.state[p]
+        if "momentum" not in state:
+            state["momentum"] = torch.zeros_like(p)
+        m = group["momentum"]
+        buf = state["momentum"].mul_(m).add_(p.grad)
+        return p.grad.add(buf, alpha=m) if group["nesterov"] else buf
+
+    def _chunks(self, params):
+        pending = {}
+        for p in params:
+            if p.grad is None:
+                continue
+            if self.batch_size == 1:
+                yield [p]
+                continue
+            key = (p.device, p.dtype, p.shape)
+            chunk = pending.setdefault(key, [])
+            chunk.append(p)
+            if len(chunk) == self.batch_size:
+                yield pending.pop(key)
+        yield from pending.values()
+
+    def _step_chunk(self, params, group):
+        first = params[0]
+        if len(params) == 1:
+            updates = (newton_schulz(self._direction(first, group), group["ns_steps"]).to(first.dtype),)
+        else:
+            stacked = torch.stack([self._direction(p, group) for p in params])
+            updates = newton_schulz(stacked, group["ns_steps"]).to(first.dtype).unbind(0)
+        # Scale so the RMS update size is about the same for tall and wide matrices.
+        scale = max(1.0, first.size(0) / first.size(1)) ** 0.5
+        for p, upd in zip(params, updates):
+            if group["weight_decay"]:
+                p.mul_(1 - group["lr"] * group["weight_decay"])
+            p.add_(upd, alpha=-group["lr"] * scale)
 
     @torch.no_grad()
     def step(self):
         for g in self.param_groups:
-            for p in g["params"]:
-                if p.grad is None:
-                    continue
-                buf = self.state[p].setdefault("momentum", torch.zeros_like(p))
-                buf.mul_(g["momentum"]).add_(p.grad)
-                upd = p.grad.add(buf, alpha=g["momentum"]) if g["nesterov"] else buf
-                upd = newton_schulz(upd, g["ns_steps"]).to(p.dtype)
-                if g["weight_decay"]:
-                    p.mul_(1 - g["lr"] * g["weight_decay"])
-                # scale so the RMS update size is about the same for tall and wide matrices
-                p.add_(upd, alpha=-g["lr"] * max(1.0, p.size(0) / p.size(1)) ** 0.5)
+            for chunk in self._chunks(g["params"]):
+                self._step_chunk(chunk, g)
 
 
 class Lion(torch.optim.Optimizer):
@@ -98,7 +139,8 @@ class Combined:
             o.load_state_dict(s)
 
 
-def build(model, name: str, lr: float, weight_decay: float, muon_lr: float = 0.02, emb_lr_mult: float = 1.0):
+def build(model, name: str, lr: float, weight_decay: float, muon_lr: float = 0.02, emb_lr_mult: float = 1.0,
+          muon_batch_size: int = 1):
     """Returns an optimizer whose groups all carry `base_lr` (the peak LR the schedule scales).
     emb_lr_mult: the token embedding (tied with the head unless --untie) gets lr * emb_lr_mult in its own AdamW
     group (nanochat uses a much higher embedding LR than for matrices)."""
@@ -113,11 +155,11 @@ def build(model, name: str, lr: float, weight_decay: float, muon_lr: float = 0.0
                     {"params": no_decay, "weight_decay": 0.0}], lr=lr)
     elif name == "muon":
         embed = {id(model.wte.weight), id(model.lm_head.weight)} - {id(e) for e in emb}  # (tied: same tensor)
-        matrices = [p for p in decay if id(p) not in embed]
-        others = [p for p in decay if id(p) in embed]
+        matrices = [p for p in decay if p.dim() == 2 and id(p) not in embed]
+        others = [p for p in decay if p.dim() != 2 or id(p) in embed]
         adam = torch.optim.AdamW([{"params": others, "weight_decay": weight_decay},
                                   {"params": no_decay, "weight_decay": 0.0}], lr=lr, betas=(0.9, 0.95))
-        opt = Combined(Muon(matrices, lr=muon_lr, weight_decay=weight_decay), adam)
+        opt = Combined(Muon(matrices, lr=muon_lr, weight_decay=weight_decay, batch_size=muon_batch_size), adam)
     else:
         raise ValueError(f"unknown optimizer {name}")
     if emb:

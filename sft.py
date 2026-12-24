@@ -27,6 +27,7 @@ from tokenizers import Tokenizer
 
 from model import GPT, GPTConfig
 from prepare import ASSISTANT, END, END_THINK, EOT, THINK, ULTRA, USER
+from run_state import atomic_save
 from train import pick_device
 
 TARGETS = ("assistant", "user", "ultra")
@@ -91,20 +92,19 @@ class SFTBatches:
         self.ids, self.mask, self.spans = ids, mask, spans
         self.T, self.B, self.device = block_size, batch_size, device
 
-    def get(self):
-        xs, ys = [], []
-        for s, e in self.spans[np.random.randint(0, len(self.spans), self.B)]:
+    def get(self, rng=np.random):
+        xs = np.empty((self.B, self.T), dtype=np.int64)
+        ys = np.empty_like(xs)
+        for row, (s, e) in enumerate(self.spans[rng.randint(0, len(self.spans), self.B)]):
             if e - s + 1 >= self.T:  # long span: start somewhere inside it, with a little lead-in context
-                start = np.random.randint(max(0, s - 16), e - self.T + 2)
+                start = rng.randint(max(0, s - 16), e - self.T + 2)
             else:  # short span: end the window at the span's end, so preceding turns fill the context
                 start = max(0, e + 1 - self.T)
             start = min(start, len(self.ids) - self.T - 1)
-            x = self.ids[start : start + self.T].astype(np.int64)
-            y = self.ids[start + 1 : start + 1 + self.T].astype(np.int64)
-            y[self.mask[start + 1 : start + 1 + self.T] == 0] = -1
-            xs.append(x)
-            ys.append(y)
-        return (torch.from_numpy(np.stack(xs)).to(self.device), torch.from_numpy(np.stack(ys)).to(self.device))
+            xs[row] = self.ids[start : start + self.T]
+            ys[row] = self.ids[start + 1 : start + 1 + self.T]
+            ys[row, self.mask[start + 1 : start + 1 + self.T] == 0] = -1
+        return torch.from_numpy(xs).to(self.device), torch.from_numpy(ys).to(self.device)
 
 
 def add_token(model: GPT, tok: Tokenizer, token: str, init_from: list[int]) -> int:
@@ -137,6 +137,8 @@ def main():
     ap.add_argument("--out", default=None, help="default: out-sft-<target>")
     ap.add_argument("--device", default=None)
     ap.add_argument("--batch-size", type=int, default=32)
+    ap.add_argument("--masked-head", action="store_true", help="project only supervised positions")
+    ap.add_argument("--head-chunk-size", type=int, default=0, help="bound vocabulary projection rows per chunk (0 disables)")
     ap.add_argument("--max-iters", type=int, default=1500)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--min-lr", type=float, default=2e-5)
@@ -147,14 +149,16 @@ def main():
     ap.add_argument("--eval-iters", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1337)
     args = ap.parse_args()
+    if args.head_chunk_size < 0:
+        ap.error("--head-chunk-size must be nonnegative")
     args.out = args.out or f"out-sft-{args.target}"
 
     torch.manual_seed(args.seed)
-    np.random.seed(args.seed)
+    train_rng = np.random.RandomState(args.seed)
     device = pick_device(args.device)
     os.makedirs(args.out, exist_ok=True)
 
-    ckpt = torch.load(args.init, map_location="cpu")
+    ckpt = torch.load(args.init, map_location="cpu", weights_only=True)
     cfg = GPTConfig(**{**ckpt["config"], "dropout": args.dropout})
     model = GPT(cfg)
     model.load_state_dict(ckpt["model"])
@@ -169,11 +173,16 @@ def main():
     for split in ("train", "val"):
         raw = np.fromfile(os.path.join(args.data, f"{split}_chat.bin"), dtype=np.uint16)
         ids, mask, spans = build_sft_stream(raw, sp, args.target, newline_id)
+        if len(ids) <= cfg.block_size or not len(spans):
+            ap.error(f"{split} needs more than {cfg.block_size} tokens and at least one {args.target} span")
         streams[split] = SFTBatches(ids, mask, spans, cfg.block_size, args.batch_size, device)
         print(f"{split}: {len(ids):,} tokens, {int(mask.sum()):,} graded ({mask.mean():.1%}) in {len(spans):,} turns")
 
     model.to(device)
     opt = model.configure_optimizer(args.lr, args.weight_decay)
+
+    def loss_for(x, y):
+        return model.loss_only(x, y, masked_head=args.masked_head, head_chunk_size=args.head_chunk_size)
 
     def lr_at(it):
         if it < args.warmup:
@@ -184,10 +193,12 @@ def main():
     @torch.no_grad()
     def evaluate():
         model.eval()
-        r = {s: sum(model(*streams[s].get())[1].item() for _ in range(args.eval_iters)) / args.eval_iters
+        # Replay the same evaluation windows without advancing the training RNG.
+        rng = np.random.RandomState(args.seed ^ 0xFFFFFFFF)
+        r = {s: torch.stack([loss_for(*streams[s].get(rng)) for _ in range(args.eval_iters)]).mean()
              for s in ("train", "val")}
         model.train()
-        return r
+        return dict(zip(r, torch.stack(list(r.values())).tolist()))
 
     tokens_per_iter = args.batch_size * cfg.block_size
     print(f"device={device} params={model.num_params() / 1e6:.2f}M config={asdict(cfg)}")
@@ -204,15 +215,16 @@ def main():
             print(f"[eval] iter {it}: train {r['train']:.3f}  val {r['val']:.3f}  (ppl {math.exp(r['val']):.1f})")
             if r["val"] < best and it > 0:
                 best = r["val"]
-                torch.save({"model": model.state_dict(), "config": asdict(cfg), "iter": it, "best_val": best,
-                            "args": vars(args), "tokenizer": tok.to_str(), "sft_target": args.target,
-                            "base": {"init": args.init, "iter": ckpt.get("iter")}},
-                           os.path.join(args.out, "ckpt.pt"))
+                atomic_save(os.path.join(args.out, "ckpt.pt"), {
+                    "model": model.state_dict(), "config": asdict(cfg), "iter": it, "best_val": best,
+                    "args": vars(args), "tokenizer": tok.to_str(), "sft_target": args.target,
+                    "base": {"init": args.init, "iter": ckpt.get("iter")},
+                })
                 print(f"  saved {args.out}/ckpt.pt")
         if it == args.max_iters:
             break
-        x, y = streams["train"].get()
-        _, loss = model(x, y)
+        x, y = streams["train"].get(train_rng)
+        loss = loss_for(x, y)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()

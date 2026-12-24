@@ -3,6 +3,7 @@ RMSNorm, rotary position embeddings, fused SDPA attention (works on MPS), tied e
 
 Optional (all off by default, so older checkpoints load and behave exactly as before), for ablate.py:
   qk_norm   RMS-normalize q and k per head (nanochat, modded-nanogpt)
+  n_kv_head grouped-query attention with this many distinct key/value heads (0 uses all heads)
   mlp       "gelu" or "relu2" (ReLU squared, modded-nanogpt / nanochat)
   softcap   cap logits smoothly at +-softcap (Gemma 2, nanochat uses 15)
   untie     separate output head instead of reusing the token embedding
@@ -58,6 +59,7 @@ class GPTConfig:
     ln_scale: bool = False
     embed_norm: bool = False
     z_loss: float = 0.0
+    n_kv_head: int = 0
 
 
 def layer_order(n_layer: int, recur: str) -> list[int]:
@@ -111,28 +113,76 @@ def apply_rope(x, cos, sin):
     return out.flatten(-2)
 
 
+class KVCache:
+    """One autoregressive generation, never persisted in model state.
+
+    Allocate on first use, once per block *execution* (recurrent layers have
+    different contexts on each pass). Only a single token may follow prefill.
+    """
+
+    def __init__(self, capacity: int):
+        self.capacity = capacity
+        self.length = 0
+        self.layers: list[tuple[torch.Tensor, torch.Tensor]] = []
+
+    @property
+    def input_length(self):
+        return 1 if 0 < self.length < self.capacity else self.capacity
+
+    def append(self, layer, k, v):
+        if layer == len(self.layers):
+            shape = (*k.shape[:2], self.capacity, k.size(3))
+            self.layers.append((k.new_empty(shape), v.new_empty(shape)))
+        keys, values = self.layers[layer]
+        end = self.length + k.size(2)
+        keys[:, :, self.length:end].copy_(k)
+        values[:, :, self.length:end].copy_(v)
+        return keys[:, :, :end], values[:, :, :end]
+
+
 class Attention(nn.Module):
     def __init__(self, cfg: GPTConfig):
         super().__init__()
         assert cfg.n_embd % cfg.n_head == 0
         self.n_head = cfg.n_head
-        self.qkv = QLinear(cfg.n_embd, 3 * cfg.n_embd, bias=False)
+        self.n_kv_head = cfg.n_kv_head or cfg.n_head
+        if self.n_kv_head < 1 or self.n_head % self.n_kv_head:
+            raise ValueError("n_kv_head must be zero or a positive divisor of n_head")
+        self.kv_dim = (cfg.n_embd // cfg.n_head) * self.n_kv_head
+        self.qkv = QLinear(cfg.n_embd, cfg.n_embd + 2 * self.kv_dim, bias=False)
         self.proj = QLinear(cfg.n_embd, cfg.n_embd, bias=False)
         self.dropout = cfg.dropout
         self.qk_norm = cfg.qk_norm
         self.q_gain = nn.Parameter(torch.full((1, cfg.n_head, 1, 1), cfg.qk_gain)) if cfg.qk_norm and cfg.qk_gain else None
 
-    def forward(self, x, cos, sin):
+    def project_qkv(self, x, cos, sin):
         B, T, C = x.shape
-        q, k, v = self.qkv(x).split(C, dim=2)
-        q, k, v = (t.view(B, T, self.n_head, C // self.n_head).transpose(1, 2) for t in (q, k, v))
+        q, k, v = self.qkv(x).split((C, self.kv_dim, self.kv_dim), dim=2)
+        q, k, v = (t.view(B, T, -1, C // self.n_head).transpose(1, 2) for t in (q, k, v))
         if self.qk_norm:
             q, k = F.rms_norm(q, (q.size(-1),)), F.rms_norm(k, (k.size(-1),))
             if self.q_gain is not None:
                 q = q * self.q_gain
-        q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
+        return apply_rope(q, cos, sin), apply_rope(k, cos, sin), v
+
+    def expand_kv(self, k, v):
+        # Portable SDPA path. Only the temporary attention inputs are expanded.
+        repeats = self.n_head // self.n_kv_head
+        if repeats == 1:
+            return k, v
+        return k.repeat_interleave(repeats, dim=1), v.repeat_interleave(repeats, dim=1)
+
+    def forward(self, x, cos, sin, cache=None, layer=0):
+        B, T, C = x.shape
+        q, k, v = self.project_qkv(x, cos, sin)
+        if cache is not None:
+            k, v = cache.append(layer, k, v)
+        k, v = self.expand_kv(k, v)
+        # A single new query may see the entire populated prefix. SDPA's
+        # causal mask for a non-square query would hide all but its first key.
         y = F.scaled_dot_product_attention(
-            q, k, v, is_causal=True, dropout_p=self.dropout if self.training else 0.0
+            q, k, v, is_causal=cache is None or cache.length == 0,
+            dropout_p=self.dropout if self.training else 0.0
         )
         return self.proj(y.transpose(1, 2).contiguous().view(B, T, C))
 
@@ -164,11 +214,12 @@ class Block(nn.Module):
         self.drop = nn.Dropout(cfg.dropout)
         self.parallel = cfg.parallel
 
-    def forward(self, x, cos, sin):
+    def forward(self, x, cos, sin, cache=None, layer=0):
         s = self.scale
+        attn = self.drop(self.attn(self.ln1(x) * s, cos, sin, cache, layer))
         if self.parallel:
-            return x + self.drop(self.attn(self.ln1(x) * s, cos, sin)) + self.drop(self.mlp(self.ln2(x) * s))
-        x = x + self.drop(self.attn(self.ln1(x) * s, cos, sin))
+            return x + attn + self.drop(self.mlp(self.ln2(x) * s))
+        x = x + attn
         return x + self.drop(self.mlp(self.ln2(x) * s))
 
 
@@ -228,18 +279,66 @@ class GPT(nn.Module):
             logits = self.cfg.softcap * torch.tanh(logits / self.cfg.softcap)
         return logits
 
-    def forward(self, idx, targets=None, return_all_logits: bool = False):
+    def hidden(self, idx, cache: KVCache | None = None):
+        """Contextual states before the final norm and vocabulary projection."""
         T = idx.size(1)
-        assert T <= self.cfg.block_size, f"sequence {T} > block_size {self.cfg.block_size}"
+        start = cache.length if cache is not None else 0
+        if cache is not None:
+            if self.training or torch.is_grad_enabled():
+                raise ValueError("KV caching requires eval mode and disabled gradients")
+            if cache.capacity != self.cfg.block_size or (start and T != 1):
+                raise ValueError("use a matching KV cache and append one token after prefill")
+        end = start + T
+        assert end <= self.cfg.block_size, f"sequence {end} > block_size {self.cfg.block_size}"
         x = self.drop(self.embed(idx))
-        cos, sin = self.rope_cos[:T], self.rope_sin[:T]
+        cos, sin = self.rope_cos[start:end], self.rope_sin[start:end]
         mid = None
         for j, i in enumerate(self.order):
-            x = self.blocks[i](x, cos, sin)
+            x = self.blocks[i](x, cos, sin, cache, j)
             if self.backout_lambda is not None and j == len(self.order) // 2 - 1:
                 mid = x
         if mid is not None:
             x = x - self.backout_lambda * mid
+        if cache is not None:
+            cache.length = end
+        return x
+
+    def loss_only(self, idx, targets, *, masked_head=False, head_chunk_size=0):
+        """Cross-entropy with optional sparse projection and bounded logit memory.
+
+        Chunk sizes count token positions across the batch. Checkpoint the
+        projection and CE together to avoid retaining all logits for backward.
+        """
+        if head_chunk_size < 0:
+            raise ValueError("head_chunk_size must be nonnegative")
+        if (not masked_head and not head_chunk_size) or (self.training and (self.cfg.z_loss or self.cfg.mtp)):
+            return self(idx, targets)[1]
+        h = self.hidden(idx).flatten(0, 1)
+        y = targets.reshape(-1)
+        if masked_head:
+            keep = (y != -1).nonzero().flatten()
+            h = h.index_select(0, keep)
+            y = y.index_select(0, keep)
+        if not head_chunk_size or head_chunk_size >= y.numel():
+            return F.cross_entropy(self.head(h), y, ignore_index=-1)
+
+        def chunk_loss(states, labels):
+            return F.cross_entropy(self.head(states), labels, ignore_index=-1, reduction="sum")
+
+        total = h.new_zeros((), dtype=torch.float32)
+        for states, labels in zip(h.split(head_chunk_size), y.split(head_chunk_size)):
+            if torch.is_grad_enabled():
+                from torch.utils.checkpoint import checkpoint
+
+                total = total + checkpoint(chunk_loss, states, labels, use_reentrant=False, preserve_rng_state=False)
+            else:
+                total = total + chunk_loss(states, labels)
+        # All chunks share one denominator. A chunk can be shorter or contain
+        # only ignored targets, e.g. a user turn in SFT.
+        return total / (y.numel() if masked_head else (y != -1).sum())
+
+    def forward(self, idx, targets=None, return_all_logits: bool = False):
+        x = self.hidden(idx)
         if targets is None and not return_all_logits:
             return self.head(x[:, [-1], :]), None
         logits = self.head(x)
@@ -249,6 +348,8 @@ class GPT(nn.Module):
         if self.training and self.cfg.z_loss:
             loss = loss + self.cfg.z_loss * torch.logsumexp(logits.float(), -1).pow(2).mean()
         if self.training and self.cfg.mtp:
+            T = idx.size(1)
+            cos, sin = self.rope_cos[:T], self.rope_sin[:T]
             h, aux = x, []
             for k, m in enumerate(self.mtp, start=1):
                 L = T - k  # positions that still have a target k tokens further on
@@ -287,9 +388,24 @@ class GPT(nn.Module):
         )
 
     @torch.no_grad()
-    def generate(self, idx, max_new_tokens: int, temperature=0.8, top_k=50, stop_ids=()):
+    def decode_logits(self, idx, cache: KVCache):
+        """Predict one token from a growing sequence or its last cache.input_length tokens."""
+        if self.training:
+            raise ValueError("KV caching requires model.eval()")
+        window = idx[:, -cache.input_length:]
+        if window.size(1) == self.cfg.block_size:
+            # After the window rolls, earlier states depended on discarded
+            # tokens. Recompute each full window to keep the same semantics.
+            cache.layers.clear()
+            cache.length = cache.capacity
+            return self(window)[0]
+        return self.head(self.hidden(window, cache)[:, -1:])
+
+    @torch.no_grad()
+    def generate(self, idx, max_new_tokens: int, temperature=0.8, top_k=50, stop_ids=(), *, use_cache=False):
+        cache = KVCache(self.cfg.block_size) if use_cache else None
         for _ in range(max_new_tokens):
-            logits, _ = self(idx[:, -self.cfg.block_size :])
+            logits = self.decode_logits(idx, cache) if use_cache else self(idx[:, -self.cfg.block_size :])[0]
             logits = logits[:, -1, :] / max(temperature, 1e-5)
             if top_k:
                 v, _ = torch.topk(logits, min(top_k, logits.size(-1)))

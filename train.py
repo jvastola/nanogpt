@@ -8,23 +8,28 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import json
 import math
 import os
 import time
 from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 import torch
 
 from model import GPT, GPTConfig
+from compute_runtime import autocast, synchronize, validate_precision
+import run_state
 
 PRESETS = {
     # name: (n_layer, n_head, n_embd, block_size, batch_size, max_iters)
     "tiny": (4, 4, 256, 128, 32, 1500),
     "small": (6, 6, 384, 256, 32, 3000),
     "medium": (8, 8, 512, 512, 16, 6000),
+    "studio": (12, 12, 768, 1024, 8, 10000),
 }
 
 MUON_RECIPE = {
@@ -42,12 +47,17 @@ def pick_device(requested: str | None) -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def parse_mix(spec: str | None, groups: dict) -> dict[str, float]:
+def parse_mix(spec: str | None, groups: dict, *, strict=False) -> dict[str, float]:
     """"chat=0.7,code=0.3" -> normalized weights over the streams that exist."""
     if spec:
         w = {k: float(v) for k, v in (kv.split("=") for kv in spec.split(","))}
     else:
         w = {"chat": 0.7, "code": 0.3}
+    if any(not math.isfinite(v) or v < 0 for v in w.values()):
+        raise SystemExit("mix weights must be finite and nonnegative")
+    missing = [k for k, v in w.items() if v and k not in groups]
+    if strict and missing:
+        raise SystemExit(f"missing requested streams: {missing}")
     w = {k: v for k, v in w.items() if k in groups and v > 0}
     if not w:
         raise SystemExit(f"--mix matches none of the streams in data: {list(groups)}")
@@ -73,9 +83,14 @@ class Batches:
         if train_cap:
             for g in groups:
                 self.data[("train", g)] = self.data[("train", g)][:train_cap]
+        for key, ids in self.data.items():
+            if len(ids) <= block_size:
+                raise ValueError(f"{key} needs at least {block_size + 1} tokens, found {len(ids)}")
+        self.seed = seed
         self.rng = {s: np.random.default_rng(seed + (0 if s == "train" else 1)) for s in ("train", "val")}
         self.sampling = sampling
-        self.cursors, self.orders = {}, {}
+        self.cursors, self.orders, self.order_rng = {}, {}, {}
+        self.draws = {g: 0 for g in groups}
         self.agent_windows = agent_windows
         self.starts = {}
         if doc_aligned or agent_windows:
@@ -86,11 +101,11 @@ class Batches:
                 d = self.data[("train", g)]
                 if doc_aligned:
                     pos = np.flatnonzero(np.asarray(d) == eot) + 1
-                    self.starts[g] = pos[pos < len(d) - block_size - 1]
+                    self.starts[g] = pos[pos < len(d) - block_size]
                 elif g == "chat":
                     roles = P.role_ids(np.asarray(d), tokenizer)
                     pos = np.flatnonzero(np.isin(roles, (2, 3)))
-                    self.starts[g] = np.maximum(0, pos - block_size // 2)
+                    self.starts[g] = np.clip(pos - block_size // 2, 0, len(d) - block_size - 1)
         self.mix = mix
         self.block_size, self.batch_size, self.device = block_size, batch_size, device
         self.weights = {}  # per-token loss weights by role (train only), see prepare.role_ids
@@ -101,17 +116,47 @@ class Batches:
             for g in groups:
                 self.weights[g] = lut[P.role_ids(np.asarray(self.data[("train", g)]), tok)]
 
+    def for_evaluation(self):
+        """Share read-only data, use repeatable random probes without consuming a shuffled block."""
+        sampler = copy.copy(self)
+        sampler.rng = {"train": np.random.default_rng(self.seed + 2), "val": np.random.default_rng(self.seed + 1)}
+        sampler.sampling = "random"
+        sampler.draws = self.draws.copy()
+        return sampler
+
+    def state_dict(self):
+        # Recreate permutations from the RNG immediately before each shuffle. Even a
+        # multi-billion-token corpus takes only a few hundred bytes per stream to save.
+        return {"rng": self.rng["train"].bit_generator.state, "orders": self.order_rng.copy(),
+                "cursors": self.cursors.copy(), "draws": self.draws.copy()}
+
+    def load_state_dict(self, state):
+        self.rng["train"].bit_generator.state = state["rng"]
+        self.order_rng = state["orders"].copy()
+        self.cursors = state["cursors"].copy()
+        self.draws = state["draws"].copy()
+        self.orders = {}
+        for g, before in self.order_rng.items():
+            rng = np.random.default_rng()
+            rng.bit_generator.state = before
+            self.orders[g] = rng.permutation((len(self.data["train", g]) - 1) // self.block_size)
+
     def get(self, split: str, group: str | None = None):
         if group:
             choice = [group] * self.batch_size
         else:
-            choice = self.rng[split].choice(list(self.mix), size=self.batch_size, p=list(self.mix.values()))
-        xs, ys, ws = [], [], []
-        for g in choice:
+            choice = self.rng[split].choice(list(self.mix), size=self.batch_size, p=list(self.mix.values())).tolist()
+        # Build both shifted views from a single contiguous host buffer.
+        rows = np.empty((self.batch_size, self.block_size + 1), dtype=np.int64)
+        ws = []
+        for row, g in zip(rows, choice):
             d = self.data[(split, g)]
+            if split == "train":
+                self.draws[g] += self.block_size
             if split == "train" and self.sampling == "shuffle" and not self.agent_windows and not self.weights:
-                nblocks = (len(d) - self.block_size - 1) // self.block_size
+                nblocks = (len(d) - 1) // self.block_size
                 if g not in self.orders or self.cursors[g] + 1 >= nblocks:
+                    self.order_rng[g] = self.rng[split].bit_generator.state
                     self.orders[g] = self.rng[split].permutation(nblocks)
                     self.cursors[g] = -1
                 self.cursors[g] += 1
@@ -119,30 +164,33 @@ class Batches:
             elif split == "train" and len(self.starts.get(g, ())):
                 i = int(self.starts[g][self.rng[split].integers(len(self.starts[g]))])
             else:
-                i = int(self.rng[split].integers(0, len(d) - self.block_size - 1))
-            xs.append(d[i : i + self.block_size])
-            ys.append(d[i + 1 : i + 1 + self.block_size])
+                i = int(self.rng[split].integers(0, len(d) - self.block_size))
+            row[:] = d[i : i + self.block_size + 1]
             if split == "train" and self.weights:
                 ws.append(self.weights[g][i + 1 : i + 1 + self.block_size])
-        x = torch.from_numpy(np.stack(xs).astype(np.int64))
-        y = torch.from_numpy(np.stack(ys).astype(np.int64))
+        ids = torch.from_numpy(rows).to(self.device)
         self.last_choice = list(choice)  # stream of each row (DoReMi groups the loss by it)
         self.last_w = torch.from_numpy(np.stack(ws)).to(self.device) if ws else None
-        return x.to(self.device), y.to(self.device)
+        return ids[:, :-1].contiguous(), ids[:, 1:].contiguous()
 
 
 @torch.no_grad()
-def estimate_loss(model, batches, iters: int):
+def estimate_loss(model, batches, iters: int, head_chunk_size=0, target_mix=None):
     """Mixed train/val loss plus val loss per stream."""
     model.eval()
-    out = {}
-    for split in ("train", "val"):
-        out[split] = sum(model(*batches.get(split))[1].item() for _ in range(iters)) / iters
-    if len(batches.mix) > 1:
-        for g in batches.mix:
-            out[f"val_{g}"] = sum(model(*batches.get("val", g))[1].item() for _ in range(iters)) / iters
+    sampler = batches.for_evaluation()
+    sampler.mix = target_mix or batches.mix
+    def mean_loss(split, group=None):
+        losses = []
+        for _ in range(iters):
+            x, y = sampler.get(split, group)
+            losses.append(model.loss_only(x, y, head_chunk_size=head_chunk_size) if head_chunk_size else model(x, y)[1])
+        return torch.stack(losses).mean()
+    out = {s: mean_loss(s) for s in ("train", "val")}
+    if len(sampler.mix) > 1:
+        out.update({f"val_{g}": mean_loss("val", g) for g in sampler.mix})
     model.train()
-    return out
+    return dict(zip(out, torch.stack(list(out.values())).tolist()))
 
 
 def chars_per_token(data_dir: str, groups) -> dict[str, float]:
@@ -158,7 +206,7 @@ def chars_per_token(data_dir: str, groups) -> dict[str, float]:
     for g in groups:
         f = os.path.join(data_dir, f"val_{g}.bin")
         if os.path.exists(f):
-            ids = np.fromfile(f, dtype=np.uint16)[:200_000]
+            ids = np.fromfile(f, dtype=np.uint16, count=200_000)
             out[g] = len(tok.decode(ids.tolist(), skip_special_tokens=False)) / max(1, len(ids))
     return out
 
@@ -181,14 +229,18 @@ def lr_at(it: int, args) -> float:
     return args.min_lr + 0.5 * (args.lr - args.min_lr) * (1 + math.cos(math.pi * progress))
 
 
-def main():
+def parse_args(argv=None, inherited=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--preset", choices=PRESETS, default="small")
     ap.add_argument("--data", default="data")
     ap.add_argument("--out", default="out")
     ap.add_argument("--device", default=None)
+    ap.add_argument("--precision", choices=("fp32", "bf16"), default="fp32", help="training autocast precision")
+    ap.add_argument("--compile", action="store_true", help="opt in to torch.compile for training")
+    ap.add_argument("--head-chunk-size", type=int, default=0, help="bound vocabulary projection rows, 0 = full")
     ap.add_argument("--n-layer", type=int)
     ap.add_argument("--n-head", type=int)
+    ap.add_argument("--n-kv-head", type=int, default=0, help="grouped-query K/V heads, 0 = ordinary attention")
     ap.add_argument("--n-embd", type=int)
     ap.add_argument("--block-size", type=int)
     ap.add_argument("--batch-size", type=int)
@@ -206,13 +258,21 @@ def main():
     ap.add_argument("--eval-every", type=int, default=1000, help="full evaluation/checkpoint interval")
     ap.add_argument("--eval-iters", type=int, default=20)
     ap.add_argument("--mix", help='stream weights, e.g. "chat=0.7,code=0.3" (default) or "chat=1"')
-    ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--strict-mix", action="store_true", help="fail if a requested stream is missing")
+    ap.add_argument("--fixed-windows", type=int, default=0, help="also measure fixed BPC windows per stream at evals")
+    ap.add_argument("--target-bpc", type=float, help="report seconds to this clean BPC on fixed windows")
+    restart = ap.add_mutually_exclusive_group()
+    restart.add_argument("--resume", action="store_true", help="extend best checkpoint with a fresh schedule")
+    restart.add_argument("--branch-from", help="restore an exact step, schedule and sampler from a branch or latest.pt")
+    ap.add_argument("--branch-at", type=int, help="write branch-STEP.pt before this update and keep training")
+    ap.add_argument("--save-every", type=int, default=0, help="overwrite latest.pt every N updates and at finish")
     # --- ablation knobs (see optim.py, model.py, hypotheses.md); defaults = the original recipe
     ap.add_argument("--optimizer", choices=("adamw", "muon", "lion"), default="adamw")
     ap.add_argument("--muon-lr", type=float, default=0.02, help="peak LR for Muon's matrices (others use --lr)")
+    ap.add_argument("--muon-batch-size", type=int, default=1, help="maximum equal-shaped matrices per Muon update")
     ap.add_argument("--schedule", choices=("cosine", "wsd"), default="cosine")
     ap.add_argument("--warmdown", type=float, default=0.65, help="wsd: fraction of steps spent decaying")
-    ap.add_argument("--qk-norm", action="store_true")
+    ap.add_argument("--qk-norm", action=argparse.BooleanOptionalAction, default=False)
     ap.add_argument("--mlp", choices=("gelu", "relu2", "leaky_relu2"), default="gelu")
     ap.add_argument("--softcap", type=float, default=0.0)
     ap.add_argument("--untie", action="store_true")
@@ -241,41 +301,86 @@ def main():
                     help='per-role training loss weights, e.g. "tool_result=0" or "user=2,assistant=2,tool_result=0.3" '
                          "(roles: other, user, assistant, tool_call, tool_result; eval loss stays unweighted)")
     ap.add_argument("--seed", type=int, default=1337)
-    args = ap.parse_args()
-
-    if args.recipe == "nanochat-muon":
-        for name, value in MUON_RECIPE.items():
-            setattr(args, name, value)
-
+    # Apply the recipe as defaults, then parse explicit overrides (including zero).
+    if inherited is not None:
+        ap.set_defaults(**{k: v for k, v in inherited.items()
+                           if k not in {"out", "branch_at", "branch_from", "resume"}})
+        ap.set_defaults(out=None)
+    elif ap.parse_args(argv).recipe == "nanochat-muon":
+        ap.set_defaults(**MUON_RECIPE)
+    args = ap.parse_args(argv)
     L, H, E, T, B, iters = PRESETS[args.preset]
-    args.n_layer = args.n_layer or L
-    args.n_head = args.n_head or H
-    args.n_embd = args.n_embd or E
-    args.block_size = args.block_size or T
-    args.batch_size = args.batch_size or B
-    args.max_iters = args.max_iters or iters
+    for key, default in zip(("n_layer", "n_head", "n_embd", "block_size", "batch_size", "max_iters"),
+                            (L, H, E, T, B, iters)):
+        if getattr(args, key) is None:
+            setattr(args, key, default)
+    if inherited is None and args.branch_from:
+        return args  # validate after inheriting the original resolved configuration
+    if inherited is not None:
+        allowed = {"out", "branch_at", "branch_from", "resume", "mix", "save_every",
+                   "eval_every", "eval_iters", "fixed_windows", "target_bpc", "data", "device"}
+        changed = [k for k, v in inherited.items() if k not in allowed and getattr(args, k) != v]
+        if changed:
+            ap.error(f"branch would change training settings: {changed}")
+        if not args.out:
+            ap.error("specify --out for a branch or restart")
+    if min(args.n_layer, args.n_head, args.n_embd, args.block_size, args.batch_size, args.max_iters,
+           args.grad_accum, args.eval_iters, args.eval_every, args.muon_batch_size) <= 0:
+        ap.error("model dimensions, batches and step counts must be positive")
+    if args.n_embd % (2 * args.n_head):
+        ap.error("n-embd must be divisible by twice n-head for rotary attention")
+    if args.n_kv_head < 0 or args.n_kv_head and args.n_head % args.n_kv_head:
+        ap.error("n-kv-head must divide n-head")
+    if min(args.warmup, args.save_every, args.fixed_windows, args.head_chunk_size) < 0:
+        ap.error("warmup, save interval, fixed windows and chunk size must be nonnegative")
+    if args.target_bpc is not None and not args.fixed_windows:
+        ap.error("--target-bpc requires --fixed-windows")
+    if args.head_chunk_size and (args.doremi_ref or args.role_weights or args.mtp or args.z_loss):
+        ap.error("chunked output requires the standard cross-entropy objective")
+    if args.branch_at is not None and not 0 < args.branch_at < args.max_iters:
+        ap.error("--branch-at must be inside the training schedule")
+    if args.doremi_ref and (args.branch_at or args.save_every or args.branch_from):
+        ap.error("DoReMi proxy state cannot be branched")
+    return args
+
+
+def main(argv=None):
+    start_time = time.perf_counter()
+    args = parse_args(argv)
+    branch = None
+    if args.branch_from:
+        branch = torch.load(args.branch_from, map_location="cpu", weights_only=True)
+        if "sampler" not in branch:
+            raise SystemExit("--branch-from requires branch-STEP.pt or latest.pt, not the best model")
+        args = parse_args(argv, branch["args"])
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     device = pick_device(args.device)
+    validate_precision(device, args.precision)
+    if branch and branch["device"] != device:
+        raise SystemExit("replay requires the original device type")
     os.makedirs(args.out, exist_ok=True)
     meta = json.load(open(os.path.join(args.data, "meta.json")))
     ckpt_path = os.path.join(args.out, "ckpt.pt")
 
     start_iter, best_val = 0, float("inf")
-    if args.resume and os.path.exists(ckpt_path):
-        ckpt = torch.load(ckpt_path, map_location="cpu")
+    if args.resume or branch:
+        ckpt = branch or torch.load(ckpt_path, map_location="cpu", weights_only=True)
         cfg = GPTConfig(**ckpt["config"])
         model = GPT(cfg)
         model.load_state_dict(ckpt["model"])
         start_iter, best_val = ckpt["iter"], ckpt["best_val"]
-        args.sched_start = start_iter
+        if not branch:
+            args.sched_start = start_iter
+        elif Path(args.out).resolve() != Path(branch["args"]["out"]).resolve():
+            best_val = float("inf")  # each new output directory needs its own best checkpoint
         if args.max_iters <= start_iter:
             raise SystemExit(f"checkpoint is at iter {start_iter}; pass --max-iters larger than that to continue")
     else:
         cfg = GPTConfig(
             vocab_size=meta["vocab_size"], block_size=args.block_size, n_layer=args.n_layer,
-            n_head=args.n_head, n_embd=args.n_embd, dropout=args.dropout,
+            n_head=args.n_head, n_embd=args.n_embd, dropout=args.dropout, n_kv_head=args.n_kv_head,
             qk_norm=args.qk_norm, mlp=args.mlp, softcap=args.softcap, untie=args.untie,
             mtp=args.mtp, mtp_weight=args.mtp_weight, qat_bits=args.qat_bits,
             qk_gain=args.qk_gain, mlp_mult=args.mlp_mult, parallel=args.parallel_residual, recur=args.recur,
@@ -286,21 +391,30 @@ def main():
     model.to(device)
     import optim
 
-    opt = optim.build(model, args.optimizer, args.lr, args.weight_decay, args.muon_lr, args.emb_lr_mult)
-    if args.resume and os.path.exists(ckpt_path):
+    opt = optim.build(model, args.optimizer, args.lr, args.weight_decay, args.muon_lr, args.emb_lr_mult,
+                      muon_batch_size=args.muon_batch_size)
+    if args.resume or branch:
         opt.load_state_dict(ckpt["optim"])
 
     groups = meta.get("groups") or {"chat": {"train_tokens": meta["train_tokens"], "val_tokens": meta["val_tokens"]}}
-    mix = parse_mix(args.mix, groups)
+    mix = parse_mix(args.mix, groups, strict=args.strict_mix)
+    target_mix = branch["target_mix"] if branch else mix
+    if branch and set(mix) != set(target_mix):
+        raise SystemExit("a branch must keep all original streams")
+    if branch:
+        mix = {g: mix[g] for g in branch["mix"]}
+    if args.branch_at is not None and args.branch_at <= start_iter:
+        raise SystemExit("--branch-at must be after the starting step")
     role_w = {k: float(v) for k, v in (kv.split("=") for kv in args.role_weights.split(","))} if args.role_weights else None
     from tokenizers import Tokenizer as _Tok
 
+    if args.sampling == "shuffle" and (args.agent_windows or args.doc_aligned or role_w):
+        print("Using sampled windows instead of block shuffle with alignment or role weights.")
+        args.sampling = "random"
     batches = Batches(args.data, list(mix), mix, cfg.block_size, args.batch_size, device,
                       train_cap=args.train_cap, doc_aligned=args.doc_aligned, role_weights=role_w,
                       tok=_Tok.from_file(os.path.join(args.data, "tokenizer.json")) if role_w else None,
                       seed=args.seed, sampling=args.sampling, agent_windows=args.agent_windows)
-    if args.train_cap:
-        groups = {g: {**v, "train_tokens": min(v["train_tokens"], args.train_cap)} for g, v in groups.items()}
     cpt = chars_per_token(args.data, mix)
     print("chars/token per stream: " + ", ".join(f"{g} {c:.2f}" for g, c in cpt.items()))
     tokens_per_iter = args.batch_size * cfg.block_size * args.grad_accum
@@ -308,9 +422,19 @@ def main():
     print(f"device={device} params={model.num_params() / 1e6:.2f}M config={asdict(cfg)}")
     print(f"tokens/iter={tokens_per_iter:,}  total={total / 1e6:.1f}M")
     for g, w in mix.items():
-        n = groups[g]["train_tokens"]
+        n = len(batches.data["train", g])
         print(f"  {g:5s} weight {w:.2f}  train tokens {n:,}  epochs≈{total * w / n:.2f}")
     tokenizer_json = open(os.path.join(args.data, "tokenizer.json")).read()
+    signature = run_state.data_signature(batches, tokenizer_json)
+    if branch and (signature != branch["data_signature"] or branch["numpy"] != np.__version__):
+        raise SystemExit("dataset, tokenizer or NumPy version changed since branch creation")
+    if branch and mix != branch["mix"] and Path(args.out).resolve() == Path(branch["args"]["out"]).resolve():
+        raise SystemExit("choose a new --out when changing the mixture")
+    if args.resume and ckpt.get("tokenizer", tokenizer_json) != tokenizer_json:
+        raise SystemExit("checkpoint tokenizer differs from training data")
+    run = dict(run_state.environment(), device=device, args=vars(args), config=asdict(cfg), mix=mix,
+               target_mix=target_mix, data_signature=signature, start_iter=start_iter, tokens_per_iter=tokens_per_iter)
+    run_state.atomic_save(Path(args.out) / "run.json", run)
 
     log = open(os.path.join(args.out, "log.csv"), "a", newline="")
     writer = csv.writer(log)
@@ -318,6 +442,13 @@ def main():
         writer.writerow(["iter", "train_loss", "val_loss", "lr", "elapsed_s"])
 
     ema = [p.detach().clone() for p in model.parameters()] if args.ema else None
+    if branch:
+        batches.load_state_dict(branch["sampler"])
+        if ema is not None:
+            ema = [p.to(device) for p in branch["ema"]]
+        run_state.restore_rng(device, branch["rng"])
+    if branch or args.resume:
+        del ckpt, branch
 
     def swap_ema():  # exchange live weights and EMA weights in place (call twice to undo)
         with torch.no_grad():
@@ -333,9 +464,17 @@ def main():
         default = asdict(GPTConfig())
         return {k: v for k, v in asdict(cfg).items() if k in core or v != default.get(k)}
 
-    def save(it):
-        torch.save({"model": model.state_dict(), "optim": opt.state_dict(), "config": config_dict(),
-                    "iter": it, "best_val": best_val, "args": vars(args), "tokenizer": tokenizer_json}, ckpt_path)
+    def save(it, filename="ckpt.pt"):
+        nonlocal save_seconds
+        start = time.perf_counter()
+        record = dict(model=model.state_dict(), optim=opt.state_dict(), config=config_dict(),
+                      iter=it, best_val=best_val, args=vars(args), tokenizer=tokenizer_json)
+        if filename != "ckpt.pt":
+            record.update(sampler=batches.state_dict(), rng=run_state.rng_state(device), ema=ema,
+                          device=device, mix=mix, target_mix=target_mix, data_signature=signature,
+                          numpy=str(np.__version__))
+        run_state.atomic_save(Path(args.out) / filename, record)
+        save_seconds += time.perf_counter() - start
 
     doremi = None
     if args.doremi_ref:
@@ -380,10 +519,18 @@ def main():
         wd = torch.stack([a[d] for d in present]).to(per.device)
         return loss - ce.mean() + (wd * per).sum() / wd.sum()
 
-    t0 = t_last = time.time()
+    def forward(x, y):
+        if args.head_chunk_size:
+            return None, model.loss_only(x, y, head_chunk_size=args.head_chunk_size)
+        return model(x, y)
+
+    training_forward = torch.compile(forward) if args.compile else forward
+    fixed_scores = []
+    hit_seconds = None
+    eval_seconds = save_seconds = 0.0
+    synchronize(device)
+    t0 = t_last = time.perf_counter()
     it_last = start_iter
-    x, y = batches.get("train")
-    train_w, train_choice = batches.last_w, batches.last_choice
     for it in range(start_iter, args.max_iters + 1):
         scale = lr_at(it, args) / args.lr  # every group follows the schedule relative to its own peak LR
         for g in opt.param_groups:
@@ -393,38 +540,58 @@ def main():
             print(f"QAT on: {cfg.qat_bits}-bit fake quantization of attention/MLP weights from iter {it}")
 
         if it % args.eval_every == 0 or it == args.max_iters:
+            synchronize(device)
+            eval_start = time.perf_counter()
             if ema is not None:
                 swap_ema()  # evaluate (and possibly save) the averaged weights
-            losses = estimate_loss(model, batches, args.eval_iters)
+            losses = estimate_loss(model, batches, args.eval_iters, args.head_chunk_size, target_mix)
+            if not all(math.isfinite(v) for v in losses.values()):
+                raise RuntimeError(f"non-finite evaluation at update {it}")
+            if args.fixed_windows:
+                from ablate import evaluate_model, weighted
+                metrics = evaluate_model(model, args.data, list(target_mix), args.fixed_windows, device,
+                                         batch_size=min(16, args.batch_size), head_chunk_size=args.head_chunk_size)
+                model.train()
+                clean = weighted(metrics, target_mix, "clean") if all(f"clean_{g}" in metrics for g in target_mix) else None
+                elapsed = time.perf_counter() - start_time
+                if hit_seconds is None and args.target_bpc is not None and clean is not None and clean <= args.target_bpc:
+                    hit_seconds = elapsed
+                fixed_scores.append(dict(iter=it, seconds=elapsed, score_clean=clean, metrics=metrics))
+                print(f"[fixed] iter {it}: clean BPC {clean}, elapsed {elapsed:.2f}s")
+            eval_seconds += time.perf_counter() - eval_start
             per = "".join(f"  {k} {v:.3f}" for k, v in losses.items() if k.startswith("val_"))
             per += "".join(f"  bpc_{g} {losses.get(f'val_{g}', losses['val']) / math.log(2) / cpt[g]:.3f}"
                            for g in batches.mix if g in cpt)
             print(f"[eval] iter {it}: train {losses['train']:.3f}  val {losses['val']:.3f}  "
                   f"(ppl {math.exp(losses['val']):.1f}){per}")
-            writer.writerow([it, f"{losses['train']:.4f}", f"{losses['val']:.4f}", lr_at(it, args), int(time.time() - t0)])
+            writer.writerow([it, f"{losses['train']:.4f}", f"{losses['val']:.4f}", lr_at(it, args), int(time.perf_counter() - t0)])
             log.flush()
-            if losses["val"] < best_val:
+            if it > 0 and losses["val"] < best_val:
                 best_val = losses["val"]
-                if it > 0:
-                    save(it)
-                    print(f"  saved {ckpt_path}")
+                save(it)
+                print(f"  saved {ckpt_path}")
             if ema is not None:
                 swap_ema()  # back to the live weights for training
+        # Step boundaries always refer to live weights and the next undrawn batch.
+        if it == args.branch_at:
+            save(it, f"branch-{it}.pt")
+        if args.save_every and it > start_iter and (it % args.save_every == 0 or it == args.max_iters):
+            save(it, "latest.pt")
         if it == args.max_iters:
             break
 
         for _ in range(args.grad_accum):
-            w = train_w
-            choice, x_cur = train_choice, x
-            logits, loss = model(x, y)
-            if doremi is not None:
-                loss = doremi_loss(logits, y, loss, choice)
-            elif w is not None:  # role-weighted loss (training only)
-                ce = torch.nn.functional.cross_entropy(logits.view(-1, logits.size(-1)), y.view(-1), reduction="none")
-                # swap the plain next-token term for the weighted one; keep any auxiliary terms (MTP, z-loss)
-                loss = loss - ce.mean() + (ce * w.view(-1)).sum() / w.sum().clamp_min(1.0)
-            x, y = batches.get("train")  # prefetch next batch while GPU works
-            train_w, train_choice = batches.last_w, batches.last_choice
+            x_cur, y = batches.get("train")
+            w = batches.last_w
+            with autocast(device, args.precision):
+                logits, loss = training_forward(x_cur, y)
+                if doremi is not None:
+                    loss = doremi_loss(logits, y, loss, batches.last_choice)
+                elif w is not None:
+                    ce = torch.nn.functional.cross_entropy(logits.view(-1, logits.size(-1)), y.view(-1), reduction="none")
+                    loss = loss - ce.mean() + (ce * w.view(-1)).sum() / w.sum().clamp_min(1.0)
+                    del ce
+                del logits
             (loss / args.grad_accum).backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
@@ -435,15 +602,23 @@ def main():
 
         if it % 50 == 0:
             loss_val = loss.item()  # forces an MPS sync, so only do it occasionally
-            dt = time.time() - t_last
-            t_last = time.time()
+            dt = time.perf_counter() - t_last
+            t_last = time.perf_counter()
             tps = tokens_per_iter * max(1, it + 1 - it_last) / max(dt, 1e-9)  # steps actually run since last print
             it_last = it + 1
             print(f"iter {it:5d}  loss {loss_val:.3f}  lr {lr_at(it, args):.2e}  {tps / 1e3:.1f}k tok/s"
                   + ("  alpha " + ",".join(f"{n}={v:.3f}" for n, v in zip(doremi["names"], doremi["alpha"].tolist()))
                      if doremi is not None else ""))
 
-    print(f"done in {(time.time() - t0) / 60:.1f} min, best val loss {best_val:.3f}")
+    log.close()
+    synchronize(device)
+    end = time.perf_counter()
+    run.update(setup_seconds=t0 - start_time, total_seconds=end - start_time, eval_seconds=eval_seconds,
+               checkpoint_seconds=save_seconds, train_seconds=end - t0 - eval_seconds - save_seconds,
+               segment_tokens=(args.max_iters - start_iter) * tokens_per_iter,
+               tokens_drawn=batches.draws, best_val=best_val, fixed_scores=fixed_scores, target_seconds=hit_seconds)
+    run_state.atomic_save(Path(args.out) / "run.json", run)
+    print(f"done in {(end - t0) / 60:.1f} min, best val loss {best_val:.3f}")
     if doremi is not None:
         avg = (doremi["sum"] / max(1, doremi["steps"])).tolist()
         learned = dict(zip(doremi["names"], avg))

@@ -158,7 +158,8 @@ def test_tokenizer_v2_specials_digits_and_case():
     assert [tok.token_to_id(t) for t in P.SPECIAL_TOKENS[:7]] == list(range(7))  # v1-compatible IDs
     assert tok.token_to_id("<|reserved_31|>") is not None
     pieces = tok.encode("ExampleProject 12345").tokens
-    assert all(len(p) == 1 for p in pieces if p.isdigit()) and "Physics" in "".join(pieces).split("Rig")[0]
+    assert [p for p in pieces if p.isdigit()] == list("12345")
+    assert pieces[:2] == ["Example", "Project"]
     assert tok.encode("<|tool_call|>").ids == [tok.token_to_id("<|tool_call|>")]
 
 

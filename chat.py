@@ -22,7 +22,7 @@ from train import pick_device
 
 
 def load(out_dir: str, data_dir: str, device: str):
-    ckpt = torch.load(os.path.join(out_dir, "ckpt.pt"), map_location="cpu")
+    ckpt = torch.load(os.path.join(out_dir, "ckpt.pt"), map_location="cpu", weights_only=True)
     model = GPT(GPTConfig(**ckpt["config"]))
     model.load_state_dict(ckpt["model"])
     model.to(device).eval()
@@ -39,7 +39,7 @@ def stream(model, tok, ids: list[int], args, device) -> str:
                            dry_multiplier=args.dry, breakers=stop)
     out: list[int] = []
     printed = ""
-    for t in SP.generate(model, ids, args.max_tokens, cfg, stop):
+    for t in SP.generate(model, ids, args.max_tokens, cfg, stop, use_cache=args.kv_cache):
         if t in stop:
             break
         out.append(t)
@@ -76,6 +76,7 @@ def main():
     ap.add_argument("--dry", type=float, default=0.8,
                     help="DRY repetition multiplier: penalizes only tokens that extend an earlier sequence (0 = off)")
     ap.add_argument("--max-tokens", type=int, default=300)
+    ap.add_argument("--kv-cache", action="store_true", help="reuse attention keys and values until the window rolls")
     ap.add_argument("--seed", type=int, default=None)
     args = ap.parse_args()
 

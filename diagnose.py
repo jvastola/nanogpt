@@ -44,7 +44,6 @@ import prepare as P
 import sampling as SP
 from chat import load
 from bpc_eval import held_out_turns
-from model import apply_rope
 from train import pick_device
 
 # ---------------------------------------------------------------- instrumented forward
@@ -67,13 +66,8 @@ def trace(model, idx: torch.Tensor):
         sc = getattr(blk, "scale", 1.0)
         h = blk.ln1(x) * sc
         B, _, C = h.shape
-        q, k, v = a.qkv(h).split(C, dim=2)
-        q, k, v = (t.view(B, T, a.n_head, C // a.n_head).transpose(1, 2) for t in (q, k, v))
-        if getattr(a, "qk_norm", False):
-            q, k = F.rms_norm(q, (q.size(-1),)), F.rms_norm(k, (k.size(-1),))
-            if getattr(a, "q_gain", None) is not None:
-                q = q * a.q_gain
-        q, k = apply_rope(q, cos, sin), apply_rope(k, cos, sin)
+        q, k, v = a.project_qkv(h, cos, sin)
+        k, v = a.expand_kv(k, v)
         w = (q @ k.transpose(-2, -1)) / math.sqrt(q.size(-1))
         w = w.masked_fill(~mask, float("-inf")).softmax(-1)
         y = (w @ v).transpose(1, 2).contiguous().view(B, T, C)

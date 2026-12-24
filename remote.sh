@@ -44,7 +44,7 @@ UV='$(command -v uv || echo $HOME/.local/bin/uv)'
 push_code() {
   rsync -az --delete --exclude .venv --exclude data --exclude 'data-*' --exclude 'out*' --exclude '*.log' \
     --exclude __pycache__ --exclude .pytest_cache --exclude '*.pid' \
-    --exclude ablations --exclude 'evals/results*' --exclude posttrain/adapters --exclude posttrain/fused --exclude 'posttrain/failed-*' --exclude agent_ab.log --exclude smoke_models.log --exclude queue --exclude bench --exclude 'shards-*' --exclude labels --exclude '*_report.html' \
+    --exclude 'ablations*/' --exclude 'evals/results*' --exclude posttrain/data --exclude posttrain/adapters --exclude posttrain/fused --exclude 'posttrain/failed-*' --exclude agent_ab.log --exclude smoke_models.log --exclude queue --exclude bench --exclude 'shards-*' --exclude labels --exclude '*_report.html' \
     ./ "$REMOTE:$RDIR/"  # results that only exist on the remote must survive --delete
 }
 

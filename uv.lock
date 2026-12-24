@@ -1421,6 +1421,8 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 evals = [
     { name = "lm-eval", extra = ["ifeval"] },
@@ -1455,7 +1457,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
+dev = [
+    { name = "pytest", specifier = ">=8" },
+    { name = "scipy", specifier = ">=1.12" },
+]
 evals = [
     { name = "lm-eval", extras = ["ifeval"], specifier = ">=0.4.8" },
     { name = "mlx-lm", specifier = ">=0.32" },
