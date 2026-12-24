@@ -10,6 +10,7 @@ Everything needed to keep improving the small models on the training Mac (the Ai
 | [../ablations/REPORT.md](../ablations) | results: scores, verdicts vs noise, paired-seed stats (generated) |
 | [REFERENCES.md](REFERENCES.md) | where to look in `~/corpora/reference` (20+ repos, 30 papers) |
 | [BENCHMARKS.md](BENCHMARKS.md) | PyTorch-MPS vs MLX, external references, model-quality evals |
+| [PARALLEL_DATA.md](PARALLEL_DATA.md) | A coding SFT pilot on geometry, reuse, parallelism and counterexamples |
 | `../RESEARCH.md`, `../PRIOR_ART.md` | background: techniques ranked for our setup; who else does this |
 
 ## Quick start on the Air

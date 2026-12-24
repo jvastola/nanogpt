@@ -52,8 +52,32 @@ baseline. That result was one seed and needs confirmation at larger model sizes.
 On the saved 81.9M-token training configuration, a sampler replay estimates 79.8M distinct token positions
 visited, versus 58.9M with random windows. This measures data coverage, not an established quality gain.
 
-Full evaluations now run every 1,000 steps by default. Set `--eval-every` to choose another interval.
-Keep the interval fixed for comparisons. The training-loss estimate still advances the training sampler.
+Evaluation has a separate sampler. Set `--eval-every` to change the default 1,000-step interval.
+Use the [branching example](COMPUTE_MULTIPLIERS.md#reuse-a-training-prefix) to compare final data
+mixtures from one checkpoint. The same mechanism can recover an interrupted run from `latest.pt`.
+
+## Mac Studio setup
+
+On a 128 GB M1 Ultra, start with a planning estimate and then time the actual machine. These
+commands use synthetic tokens. The optional `--data` flag reads only the prepared `meta.json`
+to match vocabulary size and check the requested streams.
+
+```bash
+uv run --no-default-groups python studio.py --plan --memory-gib 80
+uv run --no-default-groups python studio.py --preset tiny --batches 2,4 --report bench/smoke.json
+uv run --no-default-groups python studio.py --preset studio --batches 4,8,16 --rows 16 --repeat 3
+```
+
+The last command compares microbatches and Muon batch sizes 1 and 4 at **16,384 tokens per
+optimizer update**. It writes timings and a suggested training command to `bench/studio.json`.
+Review the data, output path and token budget before running that command. The 80 GiB estimate
+leaves room for macOS and other apps. On Metal the tuner also caps its planning budget at 80%
+of the recommended working set when available. Watch memory pressure during calibration.
+
+On the 8 TB SSD, keep each corpus under a separate `data-*` directory and each training run
+under its own `out-*` directory. The disk estimate covers the best and latest checkpoints plus
+one temporary replacement. Budget separately for corpora, branch files and other retained runs.
+See [framework benchmarks](recipebook/BENCHMARKS.md) for MLX comparisons and stage timings.
 
 ## Training on a second Mac
 
@@ -140,19 +164,20 @@ Code files become `<|file|>repo/path\n<source><|endoftext|>`. Use `--no-thinking
 | `train.py` | AdamW, warmup + cosine LR, grad clipping. Each batch row samples a stream by `--mix` weight, and eval reports per-stream val loss. Saves `out/ckpt.pt` (with its tokenizer) whenever val loss improves and logs to `out/log.csv`. |
 | `chat.py` | Streams samples with temperature/top-k and stops at `<\|end\|>`. Keeps a rolling chat history inside the context window (`/reset` clears it). |
 
-## Presets (M1, 16 GB, fp32)
+## Presets
 
 | preset | layers × heads × dim | context | params | iters |
 |---|---|---|---|---|
 | tiny | 4×4×256 | 128 | 5.3M | 1500 |
 | small | 6×6×384 | 256 | 13.8M | 3000 |
 | medium | 8×8×512 | 512 | ~30M | 6000 |
+| studio | 12×12×768 | 1024 | ~97.5M with 16,384 vocabulary entries | 10000 |
 
 Any field can be overridden, e.g. `--n-layer 8 --block-size 512 --batch-size 16`. Throughput on an idle M1
 is roughly 11k tok/s (tiny) and 5k tok/s (small), and much lower when the machine is swapping.
 
 Notes:
-- fp16/bf16 autocast gave no speedup on MPS (bf16 was slower), so training runs in fp32.
+- Training defaults to FP32. Test `--precision bf16` and `--compile` separately where supported.
 - Watch the train/val gap in the eval lines. When it opens up, stop, raise `--dropout`, or add data.
 - Claude Code deletes transcripts after `cleanupPeriodDays` (default 30). Raise it in
   `~/.claude/settings.json` to keep accumulating training data.

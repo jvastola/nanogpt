@@ -91,19 +91,22 @@ class SFTBatches:
     def __init__(self, ids, mask, spans, block_size, batch_size, device):
         self.ids, self.mask, self.spans = ids, mask, spans
         self.T, self.B, self.device = block_size, batch_size, device
+        # Views only. Advanced indexing below copies just the selected rows.
+        self.windows = np.lib.stride_tricks.sliding_window_view(ids, block_size + 1)
+        self.target_masks = np.lib.stride_tricks.sliding_window_view(mask[1:], block_size)
 
     def get(self, rng=np.random):
-        xs = np.empty((self.B, self.T), dtype=np.int64)
-        ys = np.empty_like(xs)
-        for row, (s, e) in enumerate(self.spans[rng.randint(0, len(self.spans), self.B)]):
-            if e - s + 1 >= self.T:  # long span: start somewhere inside it, with a little lead-in context
-                start = rng.randint(max(0, s - 16), e - self.T + 2)
-            else:  # short span: end the window at the span's end, so preceding turns fill the context
-                start = max(0, e + 1 - self.T)
-            start = min(start, len(self.ids) - self.T - 1)
-            xs[row] = self.ids[start : start + self.T]
-            ys[row] = self.ids[start + 1 : start + 1 + self.T]
-            ys[row, self.mask[start + 1 : start + 1 + self.T] == 0] = -1
+        s, e = self.spans[rng.randint(0, len(self.spans), self.B)].T
+        starts = np.maximum(0, e + 1 - self.T)  # align short windows to the span's end
+        long = e - s + 1 >= self.T
+        if long.any():
+            # Draw only for long spans in row order, preserving seeded RandomState replay.
+            starts[long] = rng.randint(np.maximum(0, s[long] - 16), e[long] - self.T + 2)
+        np.minimum(starts, len(self.windows) - 1, out=starts)
+        windows = self.windows[starts]
+        xs = windows[:, :-1].astype(np.int64)
+        ys = windows[:, 1:].astype(np.int64)
+        ys[self.target_masks[starts] == 0] = -1
         return torch.from_numpy(xs).to(self.device), torch.from_numpy(ys).to(self.device)
 
 

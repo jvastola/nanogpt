@@ -66,18 +66,16 @@ Use [the existing benchmark](recipebook/BENCHMARKS.md) for timing and
 | Does a kernel help? | Complete update or evaluation time, peak memory | Sampling, transfers, forward, backward and optimizer where applicable. Report warm throughput separately |
 | Does the agent improve? | Correct held-out tool or diff choices per second | Accuracy, tool-name exact match, prompt processing, candidate scoring and decoding time separately |
 
-**Make the comparisons reliable first.**
+**What the training loop records now**
 
-- Record the revision, device, runtime, precision, resolved flags, data version, token order and seed.
-  [`train.py`](train.py) currently applies `MUON_RECIPE` after parsing flags. It overrides the
-  intended changes in `no_softcap` and `muon_lr004`. Fix precedence or spell out the entire
-  recipe, then assert that each pair differs as intended. Use fresh results directories because
-  [`ablate.py`](ablate.py) resumes by experiment name and seed.
-- Isolate the sampler used by `estimate_loss` for its training-split estimate. It currently
-  advances the training stream. Until then, keep evaluation cadence identical and verify a
-  replay of batch indices. Add fixed-window scoring at scheduled checkpoints for time-to-target
-  curves. The framework benchmark's `score` is raw BPC, while `score_clean` in the ablation plan
-  excludes scored suffixes found verbatim in training.
+- [`train.py`](train.py) writes the revision, device, runtime versions, data signature and resolved
+  flags to `run.json`. Explicit flags override recipe defaults. The completed record includes
+  tokens drawn per stream and setup, training, evaluation and checkpoint times. [`ablate.py`](ablate.py)
+  rejects stale results when its run identifier changes. Use a fresh `--results-dir` for new comparisons.
+- Evaluation uses separate random generators. Add `--fixed-windows 120` to score the same windows
+  at every evaluation and `--target-bpc 1.2` for an example time-to-target measurement.
+  The benchmark's `score` is raw BPC. Clean BPC excludes scored suffixes found verbatim in
+  training. A null `target_seconds` means no qualifying measurement.
 - Alternate baseline and candidate on an idle device. Report median and spread across at least
   three timings. For changes to learning, run at least three paired seeds and show each delta.
   Extend [the matched-update tests](tests/test_benchmark.py) to each new device.
@@ -89,12 +87,37 @@ Use [the existing benchmark](recipebook/BENCHMARKS.md) for timing and
 estimate payback as engineering hours divided by hours saved per run. Favor changes that also
 unlock a larger batch, longer context or a new experiment.
 
-**Reuse training when only the ending changes.** For three final data mixtures, branch from
-one checkpoint per seed at the start of learning-rate decay. With the current 65% decay phase,
-three 1,200-step runs would take `420 + 3 × 780 = 2,760` updates instead of 3,600. Save the exact
-branch point, optimizer, schedule, random generators and sampler state. Today's `--resume` starts
-a fresh schedule segment. Verify that an unchanged branch reproduces uninterrupted training
-before comparing mixtures. Score all branches with the same target weights.
+To isolate the optimizer, vocabulary head and attention changes on a prepared eight-stream
+`data-v3` corpus, run the optional [ablations](multipliers.toml) against the same Muon control.
+This launches four full 1,200-update runs. Compare the clean BPC and runtime in the report.
+
+```bash
+uv run --no-default-groups python ablate.py run --plan multipliers.toml --only stack,batched_muon,chunked_head,gqa_2
+```
+
+### Reuse a training prefix
+
+With a prepared eight-stream `data-v3` corpus, run the control through step 1,200 and save the
+start of decay at step 420. Each variant inherits the original schedule, evaluation weights,
+live model, optimizer and sampler state. These three runs use **2,760 updates** per seed
+(`420 + 3 × 780`) against 3,600 for independent runs. Measure wall time including I/O.
+
+```bash
+uv run --no-default-groups python train.py --data data-v3 --out out-control --preset tiny \
+  --recipe nanochat-muon --sampling shuffle --strict-mix --max-iters 1200 \
+  --warmup 100 --dropout 0 --eval-every 300 --eval-iters 10 --fixed-windows 120 --branch-at 420 --save-every 300 \
+  --mix chat=.40,code=.10,history=.12,godot=.08,rust=.08,lean=.08,docs=.09,c=.05
+uv run --no-default-groups python train.py --branch-from out-control/branch-420.pt --out out-chat \
+  --mix chat=.43,code=.10,history=.12,godot=.08,rust=.08,lean=.08,docs=.09,c=.02
+uv run --no-default-groups python train.py --branch-from out-control/branch-420.pt --out out-docs \
+  --mix chat=.40,code=.10,history=.12,godot=.08,rust=.08,lean=.08,docs=.12,c=.02
+```
+
+Use fresh output directories and an unchanged dataset on the same device. Compare the final
+`fixed_scores` entries in each `run.json` at step 1,200. Branch timings cover only their own
+segment. For recovery during the control run, use `train.py --branch-from out-control/latest.pt
+--out out-control` while there are updates left. The separate `--resume` option extends the best
+checkpoint with a new schedule. See the [replay tests](tests/test_training_runtime.py).
 
 ## 2. Data quality and distribution
 
@@ -116,7 +139,9 @@ before comparing mixtures. Score all branches with the same target weights.
    boilerplate. A failed tool call followed by a good recovery is useful context. Supervise
    the successful correction and leave the failed action ungraded.
 4. **Audit the filter.** Use [document loss](score_data.py) to sample ordinary examples and both
-   extremes. Extend [blind 1–5 review](label_docs.py) beyond chat and code. Start with 50 items
+   extremes. Try `score_data.py --data data-v3 --out out-control --batch-size 32 --bucket --head-chunk-size 1024`
+   to score similar-length windows together. Keep document IDs and review thresholds fixed.
+   Extend [blind 1–5 review](label_docs.py) beyond chat and code. Start with 50 items
    per stream, including rejects. Quarantine 1–2, keep 3 for broad coverage and prioritize
    verified 4–5 examples for SFT. Inspect rare languages and difficult code before dropping
    high-loss material. Compare the filter on and off at the same token budget and stream weights.
@@ -144,7 +169,9 @@ total tokens fixed. Check for losses on C and general code in both variants.
   if a required stream is missing. Log actual tokens drawn, distinct positions visited and
   passes per stream (tokens drawn divided by eligible tokens). Flag any repeat in a one-pass run.
 - **When scoring**, use the same validation windows and exclude suffixes that match training in
-  *any* variant. [`fixed_windows.py`](fixed_windows.py) checks exact matches per corpus today.
+  *any* variant. [`fixed_windows.py`](fixed_windows.py) memory-maps validation streams and caches
+  exact-match masks under `DATA/.overlap-cache/`. For comparisons across different corpora,
+  combining the masks is still separate work.
   Compare fixed-target `score_clean`, `score_clean_reply` and first-try passes. Use the
   [mixture search](MIXING.md) for a wider sweep only after this test. Its fit uses raw BPC, so
   confirm candidates on clean windows and generated answers at `small`.
@@ -160,6 +187,16 @@ repetition and length checks. For the separate 100-prompt test, save one reply p
 seed with [`chat.py`](chat.py), toggling `--dry 0` and `--dry 0.8`. Check short replies and code
 where repeated lines may be correct. Use [`diagnose.py`](diagnose.py) to locate where bad
 samples diverge. Freeze the decoder before comparing checkpoints.
+
+For the control above, these commands score the best validation checkpoint. The agent
+evaluation needs held-out history and tool calls. Each batch of eight prompts scores 32
+candidates together. Greedy decoding groups prompts with equal effective context length.
+Compare against `--batch-size 1` on the same items and seed.
+
+```bash
+uv run --no-default-groups python bpc_eval.py --data data-v3 --out out-control --gen 100 --samplers minp,dry --kv-cache
+uv run --no-default-groups python agent_evals.py --data data-v3 --out out-control --batch-size 8 --kv-cache
+```
 
 ### Supervised fine-tuning for the scratch GPT
 
@@ -185,6 +222,20 @@ primary task per target and count tokens that actually contribute to the loss.
 Cap contributions from any one session. If a category runs short, record the deficit and
 collect more independent examples before increasing its weight. Compare planned and observed
 shares by task and reply length so long patches cannot silently dominate training.
+
+### Teach the model to find parallel work
+
+Try the [geometry and parallel programming pilot](recipebook/PARALLEL_DATA.md) inside the
+code and debugging allocation. Reserve 10% of that category (2.5% of all supervised tokens)
+for examples that identify shared work, preserve a stated property and test an alternative
+implementation. Compare with ordinary reviewed code at the same token budget. This is
+a proposed data experiment. The current sampler has no automatic category quotas.
+
+The [first runnable pilot](recipebook/PARALLEL_DATA.md#run-the-fold-experiment) fine-tunes
+two separate copies of the scratch GPT. It checks whether the model can choose a rigid
+transform or pointwise warp and decide whether cached coordinates are still valid. Keep
+these specialist checkpoints separate from general chat until a mixed-data trial checks
+for regressions.
 
 ### LoRA fine-tuning for Qwen3.5-0.8B on MLX
 
@@ -228,11 +279,9 @@ See the [post-training recipes](recipebook/POST_TRAINING.md) for method details.
 
 ## 4. Future architectures
 
-**Shared first step for the compute experiments.** Expose the contextual hidden states immediately
-before [`GPT.head`](model.py). The evaluator can project fewer positions, a JEPA predictor can learn
-from those states, and a GPU or FPGA can replay the same projection. Preserve the existing
-`GPT.forward` and checkpoint interfaces. These are proposals. The sizes below come from tensor
-shapes, and the performance examples are hypothetical.
+[`GPT.hidden`](model.py) now exposes contextual states before the vocabulary head. The evaluator
+and the JEPA experiment share this interface. The sizes below come from tensor shapes and the
+performance examples are hypothetical.
 
 ### First bet — JEPA for predicting actions and code changes
 
@@ -245,6 +294,12 @@ language. We already have two natural pairs in [`agent_evals.py`](agent_evals.py
 |---|---|---|
 | Conversation up to the tool-call marker | The next complete tool call | Four-way `term` accuracy and greedy tool-name exact match |
 | Commit message and repository | The corresponding diff | Four-way `swe` accuracy with same-repository distractors and diff BPC |
+
+[`jepa.py`](jepa.py) implements a first experiment on complete training targets. Run
+`uv run --no-default-groups python jepa.py --data data-v3 --init out-control/ckpt.pt --stream chat --mode true --out out-jepa-true`.
+Repeat with `--mode token` and `--mode shuffled` in separate directories. Use `--stream history`
+for short diffs. The frozen target cache lives in `data-v3/.jepa/`. Retrieval in `jepa.json`
+uses training examples. Compare the checkpoints on held-out tasks before drawing conclusions.
 
 1. **Build the pairs.** Use [`prepare.py`](prepare.py) with `--tools` and `--history REPO`. Split by
    conversation or commit before extracting pairs, remove duplicates across splits and freeze
@@ -286,32 +341,32 @@ fewer tool calls per solved task.
 
 | Trigger | Smallest useful experiment | Main cost and decision |
 |---|---|---|
-| Agent decoding dominates | Add a key/value cache to [`sampling.py`](sampling.py) and `GPT.generate`. Rebuild when the rolling window shifts to preserve the current context. Then try [grouped-query attention](https://arxiv.org/abs/2305.13245) with six query heads and two key/value heads on `small`. | Check cached logits against full recomputation first. Grouping cuts stored K/V elements to one third at the same head width. Measure actual memory, latency and quality after training. |
+| Agent decoding dominates | Test `chat.py --kv-cache` on existing checkpoints. Once the window slides, [decoding](sampling.py) recomputes the full current window. Separately train `--preset small --n-kv-head 2` for [grouped-query attention](https://arxiv.org/abs/2305.13245). | Two K/V heads for six query heads use one third of the persistent cache elements. Temporary attention inputs still expand to six heads. Measure memory, latency and quality after training. |
 | Longer histories make attention expensive | Replace alternate attention layers with a [Mamba-2 state-space mixer](https://arxiv.org/abs/2405.21060). Compare dense, local-window and [hybrid](https://arxiv.org/abs/2406.07887) models at 512, 2,048 and 8,192 tokens. | Measure scan kernels, recurrent state, time to first token and decode speed. Hold tokens per update fixed. Test retrieval of distant tool results and score the same target spans at every length. |
 | More capacity is useful but dense layers are expensive | Replace one MLP with four [Switch-style experts](https://arxiv.org/abs/2101.03961), routing each token to one. Start on one device. | Match active MLP width, report total parameters and memory, then measure expert imbalance, dropped tokens and routing time. Expand only if quality per device-hour improves. |
 | Memory limits depth | Use the existing `--recur 1-2x2` on `tiny`. Compare four distinct blocks, four blocks with six executions, and six distinct blocks. | Shared weights save parameter storage relative to six distinct blocks. Count all six executions and activation memory. Test keeping repeated weights resident on the accelerator. |
 
 ## 5. Kernels and GPU hardware
 
-**First remove unnecessary work.** [`ablate.evaluate_model`](ablate.py) computes all logits
-but scores only the second half of each window. Run the transformer on the whole sequence,
-then call `GPT.head` on `hidden[:, T // 2:]`. This halves projected rows for even windows.
-Compare every token loss and all [fixed-window metrics](fixed_windows.py). Apply the same idea
-to supervised fine-tuning by projecting only positions with targets other than `-1` in
-[`sft.py`](sft.py). Measure the cost of gathering those positions.
+**Available now.** [`ablate.evaluate_model`](ablate.py) and [BPC evaluation](bpc_eval.py) use
+the full context and project only the scored suffix. This halves projected rows for even
+windows. [`sft.py --masked-head`](sft.py) selects supervised positions. Try
+`--head-chunk-size 1024` in standard cross-entropy training, SFT or [document scoring](score_data.py)
+to limit projected rows at once. Recomputing those chunks during backward trades time for memory.
+Compare `--muon-batch-size 4` against the scalar default with the [Mac Studio tuner](README.md#mac-studio-setup).
 
 **Then pick one kernel from a profile.**
 
 | Hot stage | Prototype | Correctness and cost checks |
 |---|---|---|
 | Vocabulary projection and loss | Tile the tied projection, softcap and cross-entropy, keeping a running log-sum-exp and the target logit. Recompute tiles during backward. See [Cut Cross-Entropy](https://arxiv.org/abs/2411.09009). | With the synthetic vocabulary of 16,384 tokens, one FP32 training logits tensor takes 256 MiB on `tiny` and 512 MiB on `small`. Check losses and both contributions to tied-weight gradients. Keep a fallback for auxiliary losses and callers requiring logits. |
-| [Muon](optim.py) | Allocate momentum once, then group equal-shaped weights across layers for batched Newton–Schulz updates. | Standard `tiny` has 4 layers × 4 matrices × 5 iterations × 3 matrix products = 240 products per update. Preserve per-matrix normalization, transpose and scaling. Include packing time and compare optimizer state after several updates. |
+| [Muon](optim.py) | Profile the existing batched Newton–Schulz updates on equal-shaped weights before trying a custom kernel. | Standard `tiny` has 4 layers × 4 matrices × 5 iterations × 3 matrix products = 240 products per update. Preserve per-matrix normalization, transpose and scaling. Include packing time and compare optimizer state after several updates. |
 | Launches around attention | Keep the existing scaled dot-product attention. Try fusing Q/K normalization and rotary embedding on 64-wide heads, or residual addition and RMSNorm. | Compare to compiler fusion first. Check gradients, precision, epsilon, causal masking and noncontiguous layouts. Use [Triton's fusion tutorial](https://triton-lang.org/main/getting-started/tutorials/02-fused-softmax.html) as a starting point. |
 
-**Bring up new devices in stages.** [`train.py`](train.py) can select CUDA. The PyTorch worker in
-[`bench_frameworks.py`](bench_frameworks.py) currently selects MPS or CPU. Add explicit device
-selection and synchronization there, then replay identical weights and batches on NVIDIA CUDA
-and AMD ROCm. Label the runtime explicitly because [PyTorch on ROCm also uses the CUDA API](https://docs.pytorch.org/docs/stable/notes/hip.html).
+**Bring up new devices in stages.** [`train.py`](train.py) and the PyTorch worker in
+[`bench_frameworks.py`](bench_frameworks.py) support CPU, MPS and CUDA. Use
+`--backend pytorch --device cuda` in the benchmark for NVIDIA CUDA or AMD ROCm.
+The benchmark synchronizes workers and labels the runtime because [PyTorch on ROCm also uses the CUDA API](https://docs.pytorch.org/docs/stable/notes/hip.html).
 Compare eager FP32, [compiled execution](https://docs.pytorch.org/tutorials/intermediate/torch_compile_tutorial.html)
 and [BF16 autocast](https://docs.pytorch.org/docs/stable/amp.html) where supported, changing one
 factor at a time. Keep sensitive reductions and Muon iterations in FP32 initially. Retain
@@ -338,8 +393,9 @@ at four bits per weight plus **2.5 KiB** for one FP16 scale per output row. Add 
 and accumulators separately. [`QLinear`](model.py) currently rounds weights in floating-point
 tensors. Packed weights, activation quantization and quantization of the tied head are separate work.
 
-1. Write a bit-accurate Python reference for signed INT4 weights, INT8 inputs, wide accumulators,
-   scaling, squared ReLU and requantization. Check zeros, clipping, saturation and rounding.
+1. Generate synthetic CPU reference vectors with [`int4_tile.py`](int4_tile.py). The reference
+   uses packed signed INT4 weights, INT8 inputs, INT32 accumulators, scaling, squared ReLU and
+   requantization. RTL simulation, synthesis and measurements on hardware remain future work.
 2. Simulate one tile in RTL or high-level synthesis. Reuse the vectors in a
    [cocotb](https://docs.cocotb.org/en/stable/) testbench. Sweep tile sizes, stalls and buffer
    depths. Compare integer results exactly, then check model quality against FP32.
