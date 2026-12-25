@@ -7,6 +7,7 @@ Everything needed to keep improving the small models on the training Mac (the Ai
 | [TRAINING_CYCLE.md](TRAINING_CYCLE.md) | Optimizer selection, data coverage, model sizing and the path to post-training |
 | [UPSTREAM.md](UPSTREAM.md) | Research checkpoints, GitHub revisions and when to reconsider a decision |
 | [AGENT_PILOT.md](AGENT_PILOT.md) | A tool-use experiment on in-memory files with exact episode scoring |
+| [Tiny Machine](../machine/README.md) | A compact task language, native runner and deterministic reference for the tool-use pilot |
 | [METAL_EVAL.md](METAL_EVAL.md) | Measured fixed-window loss, numerical checks and the compiled baseline |
 | [program.md](program.md) | **the loop**: rules + steps for an agent (or you) to follow |
 | [features.toml](features.toml) | **the idea list**: 52 features mined from nanochat, modded-nanogpt, parameter-golf, slowrun, autoresearch-mlx and papers, each with source, cost, flag and status |

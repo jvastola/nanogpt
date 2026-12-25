@@ -1,0 +1,142 @@
+[
+  {
+    "id": "optimizer",
+    "track": "Nanochat",
+    "title": "Which change earned the gain?",
+    "principle": "Give each optimizer the same tuning budget on the same architecture and data. Freeze the winning settings, pair runs by fresh random seeds, then compare quality and elapsed time separately.",
+    "example": "Lower bits per character (BPC) means better prediction. Plain AdamW averaged 1.6162. With a shared recipe, AdamW scored 1.3517 and Muon scored 1.2165. That narrows the gap to 0.1352 BPC on one shared seed. Different hosts leave speed unresolved.",
+    "build": "Sketch two learning rate sweeps for your Mac. Give AdamW and Muon five rates and two seeds each. Reserve three new seeds for the finalists. Decide what data, token count and validation windows every run will use.",
+    "check": "Count 20 tuning runs and 6 confirmation runs. Each confirmation seed appears once per finalist and never in tuning. Both finalists use the same machine and evaluation windows.",
+    "questions": [
+      {
+        "q": "You enable Muon, change the activation and double the learning rate. Loss falls. What does this run establish?",
+        "choices": ["Muon caused the improvement", "The old activation limited training", "The combined recipe scored better"],
+        "answer": 2,
+        "why": "Three things changed together. To estimate Muon's contribution, compare tuned optimizers on the same architecture and schedule."
+      },
+      {
+        "q": "Muon minus AdamW gives −0.06, +0.01 and −0.04 BPC on three matched seeds. What is the mean paired difference?",
+        "choices": ["−0.03 BPC", "−0.09 BPC", "+0.03 BPC"],
+        "answer": 0,
+        "why": "Add the signed differences to get −0.09 and divide by three. Muon averaged 0.03 BPC lower, although it lost on one seed."
+      },
+      {
+        "q": "You tried 20 Godot physics settings on five scenes. Which check best tests whether the top two settings transfer to new scenes?",
+        "choices": ["Repeat the same five scenes", "Run both on the same fresh scenes", "Give each different fresh scenes"],
+        "answer": 1,
+        "why": "Fresh scenes reduce the advantage of tuning to the original five. Pairing the scenes means one setting cannot win simply by receiving easier scenes."
+      },
+      {
+        "q": "A code assistant solves 75 tasks in 30 minutes. Another solves 80 in 50 minutes on the same set. Which has higher verified throughput?",
+        "choices": ["The second, by 5 tasks", "Equal, because the task set is fixed", "The first, at 2.5 solves per minute"],
+        "answer": 2,
+        "why": "The first achieves 75 ÷ 30 = 2.5 solves per minute. The second achieves 80 ÷ 50 = 1.6. The second wins on total solves, which answers a different question."
+      }
+    ]
+  },
+  {
+    "id": "tokens",
+    "track": "Nanochat",
+    "title": "How much data is fresh?",
+    "principle": "Multiply rows, context length, gradient accumulation and updates to get total token draws. For each stream, distinct positions visited cannot exceed either its draws or its available positions.",
+    "example": "At 32 rows × 128 tokens × 1,200 updates with one batch per update, tiny draws 4,915,200 tokens. Doubling context to 256 and halving updates to 600 keeps that budget fixed. The model now sees longer sequences and gets fewer updates.",
+    "build": "Split 10 million draws between 2 million available code positions and 8 million chat positions. Give each stream half the draws, then allocate in proportion to stream size. Assume perfect coverage before repeats.",
+    "check": "Equal shares reach at most 7 million positions and repeat at least 3 million draws. A 20% code share can cover all 10 million. Evaluate both on one fixed test mix to compare quality.",
+    "questions": [
+      {
+        "q": "A training update accumulates four batches of 8 rows × 256 tokens. How many tokens contribute to that update?",
+        "choices": ["2,048", "8,192", "32,768"],
+        "answer": 1,
+        "why": "Each batch contributes 8 × 256 = 2,048 tokens. Four batches contribute 8,192 tokens before the optimizer steps."
+      },
+      {
+        "q": "A run draws 6 million code tokens from 4 million positions and 4 million chat tokens from 9 million positions. How many draws must repeat at minimum?",
+        "choices": ["Zero", "5 million", "2 million"],
+        "answer": 2,
+        "why": "The code allocation exceeds its supply by 2 million. Unused chat positions cannot replace those draws while the allocation is fixed."
+      },
+      {
+        "q": "You have 50 geometry puzzles and 150 AI puzzles. With 100 attempts on each topic, what is the largest possible number of distinct puzzles tried?",
+        "choices": ["150", "200", "100"],
+        "answer": 0,
+        "why": "Geometry supplies at most 50 distinct puzzles. AI supplies at most 100 in its allotted attempts. Add the two caps to get 150."
+      },
+      {
+        "q": "A simulator saves 12 rays per frame for 500 frames. You double the rays and want the same number of saved rays. How many frames can you keep?",
+        "choices": ["125", "250", "1,000"],
+        "answer": 1,
+        "why": "The budget is 6,000 rays. At 24 per frame, that covers 250 frames. You trade time coverage for more samples at each instant."
+      }
+    ]
+  },
+  {
+    "id": "training",
+    "track": "Nanochat",
+    "title": "What feedback can teach this?",
+    "principle": "Supervised fine-tuning (SFT) teaches from demonstrations. A rollout is one attempted solution. When a verifier can tell successes from failures, compare learning from rollout rewards with training on successful examples alone.",
+    "example": "Your file pilot improved from 0/24 to 24/24 on ordinary tasks after SFT. Adding a distracting filename cut the score to 14/24. Check the files read, their order and the final answer. Preserve a separate set of ordinary chat tasks to catch regressions.",
+    "build": "Make three mock files. The index points to one answer file. Put the same code in a decoy. Write a passing trace and a trace that reads the decoy. Test a verifier that checks both evidence and answer.",
+    "check": "Only an index read followed by the named file, the correct code and a clean stop earns credit. Change the index target and confirm that the previously correct read sequence now fails.",
+    "questions": [
+      {
+        "q": "A model never produces a valid tool call. Every attempt gets zero reward. You have 500 verified demonstrations. What is the most direct first test?",
+        "choices": ["Teach valid calls with SFT", "Repeat the same reward-only update", "Increase the reward for a pass"],
+        "answer": 0,
+        "why": "The demonstrations show exactly which actions to produce. Multiplying a reward that every attempt misses still gives zero feedback about which attempt was better."
+      },
+      {
+        "q": "You can afford 512 attempts. Going from 4 attempts per problem to 2 lets you cover how many distinct problems if every problem gets the same number?",
+        "choices": ["128", "256", "512"],
+        "answer": 1,
+        "why": "512 ÷ 2 = 256 problems, twice the previous coverage. Track generated tokens and checking time too if attempts vary in cost."
+      },
+      {
+        "q": "A coding agent sometimes fixes a bug. Tests reliably check the fix. Which comparison isolates the value of reward updates over keeping passing patches?",
+        "choices": ["Reward updates versus a larger model", "Passing patches versus no training", "Reward updates versus SFT on passes"],
+        "answer": 2,
+        "why": "Start from the same checkpoint, match sampling and training costs, then compare first attempts on new bugs. Both treatments can benefit from verified successes."
+      },
+      {
+        "q": "A tower must keep its shape while the ground bends. A candidate keeps its base in the right place but narrows the roof. What would catch that error?",
+        "choices": ["Check all corner distances and the base", "Check the base position twice", "Count the number of corners"],
+        "answer": 0,
+        "why": "Rigid motion preserves pairwise distances. Checking the roof corners catches narrowing even if the base position and vertex count stay correct."
+      }
+    ]
+  },
+  {
+    "id": "speed",
+    "track": "Nanochat",
+    "title": "Will a faster kernel matter?",
+    "principle": "Amdahl's law keeps the unchanged work in the calculation. Divide only the accelerated part by its speedup, add the remaining time, then compare full runs against the fastest compiled baseline that passes accuracy checks.",
+    "example": "On your M1, the isolated scoring operation fell from 11.01 to 4.87 ms, about 2.26× faster. The complete evaluation forward pass fell from 58.50 to 53.16 ms, about 1.10× faster. The full pass includes work outside the scorer.",
+    "build": "Take a 20 ms frame with 8 ms of geometry and 12 ms of other work. Predict the frame time if geometry runs four times faster. Then calculate the absolute speedup ceiling if geometry became free.",
+    "check": "The new frame takes 12 + 8 ÷ 4 = 14 ms, a 1.43× speedup. Free geometry still leaves 12 ms, so this change alone cannot exceed 1.67× overall.",
+    "questions": [
+      {
+        "q": "Eager code takes 16 ms. A correct compiled version takes 10 ms. A second compiled version takes 6 ms but fails accuracy checks. A correct new kernel takes 5 ms. What speedup counts?",
+        "choices": ["3.2×", "2×", "1.2×"],
+        "answer": 1,
+        "why": "The fastest passing compiled baseline takes 10 ms. Divide by 5 ms to get 2×. The 6 ms version failed the numerical requirement."
+      },
+      {
+        "q": "A 100 ms evaluation spends 40 ms on the scorer. The scorer gets 4× faster while everything else stays constant. What is the new total?",
+        "choices": ["70 ms", "25 ms", "60 ms"],
+        "answer": 0,
+        "why": "The scorer now takes 10 ms. Add the unchanged 60 ms to get 70 ms total, about 1.43× faster."
+      },
+      {
+        "q": "A voice tool takes 80 ms to transcribe and 20 ms to format, in sequence. Even with instant formatting, what is the largest overall speedup?",
+        "choices": ["5×", "1.20×", "1.25×"],
+        "answer": 2,
+        "why": "The original total is 100 ms. The lowest possible time with transcription unchanged is 80 ms. Divide 100 by 80 to get 1.25×."
+      },
+      {
+        "q": "A build spends 30 seconds compiling and 10 seconds testing in sequence. Which single change finishes sooner?",
+        "choices": ["Make tests 10× faster", "Make compilation 2× faster", "Both finish together"],
+        "answer": 1,
+        "why": "Faster tests leave 30 + 1 = 31 seconds. Faster compilation leaves 15 + 10 = 25 seconds. The smaller multiplier saves more time on the larger stage."
+      }
+    ]
+  }
+]

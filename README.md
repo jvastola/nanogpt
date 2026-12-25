@@ -5,6 +5,13 @@ Apple Silicon (MPS), CUDA, or CPU. The same causal language model can complete c
 template or propose tool calls. An external runtime supplies observations and executes tools.
 Measure [whole tasks](agent_tasks.py) before relying on the model as an agent.
 
+For deterministic tasks, [Tiny Machine](machine/README.md) compiles short rules into
+bytecode. It can follow a virtual file reference, update several registers on a shared
+tick and decide when a cached result needs refreshing. It runs independently of the model.
+For local reference lookup, run `python utility_search.py --build` once, then
+`python utility_search.py Muon learning rate`. The read-only search returns
+matching guide sections with source paths and line numbers.
+
 Your data stays local. `data/`, `out/` and `*.log` are gitignored, and secrets/emails are redacted during prep.
 
 ## Quickstart

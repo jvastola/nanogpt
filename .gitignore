@@ -6,6 +6,7 @@ ablations*/
 out/
 out-*/
 .venv/
+/guide.sqlite*
 *.log
 # session dumps (transcript.py) and benchmark output contain conversation text
 thinking*

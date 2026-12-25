@@ -1,0 +1,6 @@
+{"op":"update","facts":{"rigid":true,"anchor":82,"bend":1,"width":6,"height":20,"paint":"red"}}
+{"op":"tick"}
+{"op":"update","facts":{"paint":"blue"}}
+{"op":"update","facts":{"bend":2}}
+{"op":"tick"}
+{"op":"update","facts":{"rigid":false}}

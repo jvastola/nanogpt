@@ -1,0 +1,142 @@
+[
+  {
+    "id": "rigid",
+    "track": "Geometry",
+    "title": "Bend the city, keep the tower rigid",
+    "principle": "Compute the position and rotation at the tower’s foot once. Apply that same rotation to every local corner, then add the foot position. All distances between corners stay fixed.",
+    "example": "A roof has endpoints 6 m apart. Rotate the tower by 60°. The endpoints now differ by 3 m horizontally and about 5.20 m vertically. The roof still measures 6 m along its edge.",
+    "build": "In fold_geometry.py, call corners(82, bend, 6, 20, rigid) with bend set to 0, 4 and 8. Try both values of rigid. Compute the distance between the two roof corners each time.",
+    "check": "With rigid=True, the last two corners stay 6 m apart within 1e-9 m. With rigid=False, the roof narrows as bend increases.",
+    "questions": [
+      {
+        "q": "Your Seraph tower must tilt with the ground and keep its rectangular shape. How should you place its vertices?",
+        "choices": ["Bend each vertex at its own position", "Rotate all local offsets at the foot, then translate", "Translate the mesh without rotating it"],
+        "answer": 1,
+        "why": "One shared rotation preserves edge lengths and angles. Translation alone leaves the tower upright. Sampling different rotations across the roof can taper it."
+      },
+      {
+        "q": "A roof edge starts horizontal and measures 10 m. The tower tilts 60° in the plane. What are the horizontal span and actual edge length now?",
+        "choices": ["5 m span, 5 m edge", "10 m span, 10 m edge", "5 m span, 10 m edge"],
+        "answer": 2,
+        "why": "The horizontal component is 10 × cos(60°) = 5 m. The vertical component accounts for the rest of the unchanged 10 m edge."
+      },
+      {
+        "q": "In Godot, a wheel hub sits at (7, 4). A spoke tip is at local offset (2, 0). A quarter turn maps (1, 0) to (0, 1). Where is the tip now?",
+        "choices": ["(7, 6)", "(-4, 9)", "(9, 4)"],
+        "answer": 0,
+        "why": "Rotate the offset to (0, 2), then add the hub. Rotating the whole point (9, 4) around the world origin would move the hub too."
+      },
+      {
+        "q": "A robot arm has a moving elbow. Which grouping lets you reuse a rigid transform across vertices while still bending the elbow?",
+        "choices": ["One transform for the entire arm", "One transform per rigid link", "One translation per link, no rotation"],
+        "answer": 1,
+        "why": "Vertices on each link keep their distances. A joint changes the relative angle between links, so each link needs its own frame."
+      }
+    ]
+  },
+  {
+    "id": "cache",
+    "track": "Geometry",
+    "title": "Know when to reuse a result",
+    "principle": "A cache key represents the inputs that determine a stored result. Keep the key with the result it describes. Update both only after the replacement succeeds.",
+    "example": "In the simplified fold, cached corners depend on the rigid flag, anchor, bend, width and height. Paint can change freely. If you later add a vertex displacement driven by paint, the key must change too.",
+    "build": "Run machine/dist/fold with the events in machine/examples/fold.jsonl. Predict each decision first. Add a height change after a tick, then restore the old height before another tick.",
+    "check": "Paint alone gives reuse. A height change gives refresh. Restoring height before acknowledging a rebuild makes the original cached geometry valid again.",
+    "questions": [
+      {
+        "q": "A Godot mesh stores only world-space corners. Its paint affects shading alone. Which change can safely reuse the stored corners?",
+        "choices": ["Repaint the surface", "Double its height", "Move its anchor 1 m"],
+        "answer": 0,
+        "why": "Paint changes the appearance of the surface. Height and anchor affect the coordinates being cached."
+      },
+      {
+        "q": "The cached panel has width 6. A rebuild for width 8 fails. A second request asks for width 8. What should the machine do?",
+        "choices": ["Reuse because the last request was 8", "Reuse and record width 8", "Retry the rebuild using the width 6 cache as the old state"],
+        "answer": 2,
+        "why": "The last successful build still represents width 6. Recording width 8 after a failed attempt would make stale corners appear current."
+      },
+      {
+        "q": "You cache a deterministic tool result by filename. The file is edited in place. What additional information lets you detect a change to its contents?",
+        "choices": ["The folder name", "A content version that changes on every edit", "The number of previous reads"],
+        "answer": 1,
+        "why": "A filename can keep pointing to different content. A reliable version lets the tool identify that the earlier result may be stale."
+      },
+      {
+        "q": "Nanochat caches attention keys and values for a fixed token prefix. Which change alone preserves them when the model and token positions stay fixed?",
+        "choices": ["Change sampling temperature", "Edit the first token", "Replace the attention weights"],
+        "answer": 0,
+        "why": "Temperature changes how the next token is sampled after computing logits. Prefix tokens and model weights determine the cached states."
+      }
+    ]
+  },
+  {
+    "id": "parallel",
+    "track": "Systems",
+    "title": "Find the work that can run together",
+    "principle": "Draw an arrow whenever one operation needs another operation’s output. Work with all inputs ready can run together if it has no conflicting writes.",
+    "example": "A ray changes direction after each bounce. The next bounce needs the previous hit. With 100 independent rays you can advance 100 paths at once, but each path still has its own ordered steps.",
+    "build": "Sketch four rays with three bounces each. Give every bounce one time slot. Schedule the twelve operations on two workers, then four, then twelve. A worker handles one bounce per slot.",
+    "check": "The fastest schedules use 6, 3 and 3 slots. Verify that no ray advances twice in the same slot. Extra workers beyond four cannot shorten the three dependent bounces.",
+    "questions": [
+      {
+        "q": "Eight independent rays each need five ordered bounces. One bounce takes one slot. With eight workers and no overhead, how many slots do you need?",
+        "choices": ["1", "40", "5"],
+        "answer": 2,
+        "why": "All eight rays advance in each slot. A ray still needs five steps to reach its last bounce."
+      },
+      {
+        "q": "A tower’s foot transform is ready. Each of its 96 vertices reads that transform and writes a separate output. With 32 lanes, how many equal-cost batches are needed?",
+        "choices": ["32", "3", "96"],
+        "answer": 1,
+        "why": "All 96 operations are ready, and the outputs are separate. Divide 96 vertices by 32 lanes to get three full batches."
+      },
+      {
+        "q": "You have four unrelated prompts. A standard autoregressive decoder generates six new tokens per prompt, one token per active prompt per step. How few batched steps can finish them?",
+        "choices": ["6", "24", "1"],
+        "answer": 0,
+        "why": "Each prompt needs its previous generated token before the next step. Batching the four prompts produces four tokens per step for six steps."
+      },
+      {
+        "q": "Two agents independently read the same counter at 7 and each writes 8. You wanted 9. Which update rule preserves both increments?",
+        "choices": ["Read the counter at the same instant", "Write to the same location twice in parallel", "Collect both increments and add their sum once"],
+        "answer": 2,
+        "why": "Reading the same snapshot is safe. Two independent writes can lose an increment. Combining the deltas gives 7 + 1 + 1 = 9."
+      }
+    ]
+  },
+  {
+    "id": "critical",
+    "track": "Systems",
+    "title": "Shorten the critical path",
+    "principle": "With enough workers and no overhead, the longest chain of required operations sets the finish time. Time saved on a shorter branch can disappear while you wait for a longer one.",
+    "example": "A frame starts with 2 ms of setup. Geometry takes 8 ms while lighting takes 5 ms in parallel. Combining them takes 1 ms. Total time is 2 + max(8, 5) + 1 = 11 ms. Halving lighting still gives 11 ms.",
+    "build": "Draw a frame with 3 ms setup, parallel 9 ms geometry and 6 ms lighting, then a 2 ms merge. Predict the total if you halve geometry. Then find the new bottleneck.",
+    "check": "Baseline takes 14 ms. Halving geometry leaves a 6 ms lighting branch, so the new frame takes 11 ms. Further geometry improvements alone cannot beat 11 ms.",
+    "questions": [
+      {
+        "q": "A frame needs 2 ms of setup. Two independent passes then take 7 ms and 4 ms in parallel. A 3 ms merge waits for both. When does the frame finish?",
+        "choices": ["16 ms", "12 ms", "10 ms"],
+        "answer": 1,
+        "why": "The parallel section lasts as long as the 7 ms pass. The total is 2 + 7 + 3 = 12 ms."
+      },
+      {
+        "q": "Parallel passes take 10 ms and 8 ms. Both must finish. You speed the first up to 4 ms. How much time did the whole parallel section save?",
+        "choices": ["2 ms", "6 ms", "4 ms"],
+        "answer": 0,
+        "why": "The slower pass switched. The section falls from 10 ms to 8 ms. The other 4 ms of improvement is hidden by the wait."
+      },
+      {
+        "q": "A 60 ms inference step spends 12 ms in a kernel and 48 ms in other sequential work. The kernel becomes three times faster. What is the new total?",
+        "choices": ["20 ms", "48 ms", "52 ms"],
+        "answer": 2,
+        "why": "The kernel now takes 4 ms. The other 48 ms remain, giving 52 ms overall and a speedup of about 1.15×."
+      },
+      {
+        "q": "Data prep takes 6 min and overlaps a 4 min build. Training then needs both and takes 10 min. Which single change finishes earliest?",
+        "choices": ["Cut the build to 1 min", "Cut training to 7 min", "Cut data prep to 3 min"],
+        "answer": 1,
+        "why": "Shortening training gives 6 + 7 = 13 min. Faster data prep gives 4 + 10 = 14 min. Faster building leaves the original 16 min unchanged."
+      }
+    ]
+  }
+]

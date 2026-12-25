@@ -1,6 +1,7 @@
 """Score complete tool-use episodes on synthetic, in-memory tasks. No shell or live repository.
 
     python agent_tasks.py --out out-v3 --split dev --per-kind 8
+    python agent_tasks.py --machine machine/target/release/tiny-machine --decoy
 """
 
 from __future__ import annotations
@@ -9,20 +10,19 @@ import argparse
 import json
 import random
 import re
+import subprocess
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
-import torch
-
 import prepare as P
-from chat import load
-from model import KVCache
-from train import pick_device
 
 
 MAX_TOKENS = 48  # per assistant turn, including the stop marker
 TOOL = "Tool: exec_command with cmd: cat FILE."
-CALL = re.compile(re.escape(P.TOOL_CALL) + r"exec_command\ncmd: cat ([a-z0-9]+\.txt)" +
+FILENAME = re.compile(r"[a-z0-9]+\.txt")
+CODE = re.compile(r"[0-9]{6}")
+CALL = re.compile(re.escape(P.TOOL_CALL) + rf"exec_command\ncmd: cat ({FILENAME.pattern})" +
                   re.escape(P.END_TOOL_CALL))
 
 
@@ -48,11 +48,18 @@ def fixtures(split, per_kind):
                    {index: target, target: str(follow)}, (index, target), str(follow))
 
 
+class Abstain(Exception):
+    """A policy stopped without answering or requesting another observation."""
+
+
 def episode(task, reply):
     """Only an exact tool message can access a fixture. Require ordered evidence before credit."""
     text = f"{P.USER}\n{task.prompt}{P.END}\n{P.ASSISTANT}\n"
     for step in range(len(task.reads) + 1):
-        piece = reply(text)
+        try:
+            piece = reply(text)
+        except Abstain as exc:
+            return str(exc)
         if piece is None:
             return "limit"
         if piece.endswith(P.END):
@@ -70,7 +77,75 @@ def episode(task, reply):
         text += f"{piece}{P.END}\n{P.TOOL}\n{result}{P.END}\n{P.ASSISTANT}\n"
 
 
+def machine_policy(exchange):
+    """Translate only the visible transcript, never the evaluator's task or file map."""
+    start, end = f"{P.USER}\n", f"{P.END}\n{P.ASSISTANT}\n"
+    pending = None
+
+    def reply(text):
+        nonlocal pending
+        previous, pending = pending, None
+        if not text.startswith(start) or not text.endswith(end):
+            raise Abstain("invalid_transcript")
+        body = text[len(start):-len(end)]
+        if "<|" not in body:
+            result = exchange({"op": "ask", "prompt": body})
+        elif previous and text.startswith(previous[0]):
+            prefix, key = previous
+            value = text[len(prefix):-len(end)]
+            if not (FILENAME.fullmatch(value) or CODE.fullmatch(value)):
+                raise Abstain("invalid_observation")
+            result = exchange({"op": "update", "facts": {key: value}})
+        else:
+            raise Abstain("invalid_transcript")
+
+        state = result.get("state")
+        if state in ("clarify", "blocked", "error"):
+            raise Abstain(state)
+        answer, need = result.get("answer"), result.get("need")
+        if state == "done" and isinstance(answer, str) and CODE.fullmatch(answer):
+            return answer + P.END
+        if (state == "waiting" and isinstance(need, list) and len(need) == 1
+                and isinstance(need[0], str) and FILENAME.fullmatch(need[0])):
+            piece = f"{P.TOOL_CALL}exec_command\ncmd: cat {need[0]}{P.END_TOOL_CALL}"
+            pending = (f"{text}{piece}{P.END}\n{P.TOOL}\n", need[0])
+            return piece
+        raise Abstain("invalid_response")
+
+    return reply
+
+
+@contextmanager
+def machine_process(path):
+    """Keep one JSON-lines process for the evaluation. Each ask resets its state."""
+    with subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8") as child:
+        def exchange(event):
+            print(json.dumps(event), file=child.stdin, flush=True)
+            line = child.stdout.readline()
+            if not line:
+                raise RuntimeError("Machine exited before replying")
+            response = json.loads(line)
+            if not isinstance(response, dict):
+                raise RuntimeError("Expected a JSON object from the machine")
+            return response
+
+        try:
+            yield machine_policy(exchange)
+        finally:
+            child.stdin.close()
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+        if child.returncode != 0:
+            raise RuntimeError(f"Machine exited with status {child.returncode}")
+
+
 def greedy_policy(model, tok):
+    import torch
+    from model import KVCache
+
     markers = (P.USER, P.ASSISTANT, P.END, P.EOT, P.TOOL, P.TOOL_CALL, P.END_TOOL_CALL)
     if any(tok.token_to_id(m) is None for m in markers):
         raise ValueError("Checkpoint needs a Nanochat tokenizer with tool markers")
@@ -136,7 +211,9 @@ def evaluate(reply, split, per_kind, paraphrase=False, decoy=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", required=True, help="Nanochat checkpoint directory")
+    source = ap.add_mutually_exclusive_group(required=True)
+    source.add_argument("--out", help="Nanochat checkpoint directory")
+    source.add_argument("--machine", help="Path to the local tiny-machine executable")
     ap.add_argument("--data", default="data-v3", help="fallback tokenizer directory for older checkpoints")
     ap.add_argument("--device", choices=("cpu", "mps", "cuda"))
     ap.add_argument("--split", choices=("dev", "test"), default="dev")
@@ -146,6 +223,14 @@ def main():
     args = ap.parse_args()
     if not 1 <= args.per_kind <= 100:
         ap.error("--per-kind must be in 1..100")
+    if args.machine is not None:
+        with machine_process(args.machine) as reply:
+            scores = evaluate(reply, args.split, args.per_kind, args.paraphrase, args.decoy)
+        print(json.dumps(dict(scores, machine=args.machine), indent=2))
+        return
+    from chat import load
+    from train import pick_device
+
     device = pick_device(args.device)
     model, tok, ckpt = load(args.out, args.data, device)
     scores = evaluate(greedy_policy(model, tok), args.split, args.per_kind, args.paraphrase, args.decoy)

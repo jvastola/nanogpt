@@ -1,0 +1,3 @@
+# The consumer rebuilds geometry on "refresh" and sends one tick on success.
+input rigid, anchor, bend, width, height, paint
+emit join("frame " if rigid else "warp ", "reuse" if unchanged(rigid, anchor, bend, width, height) else "refresh")

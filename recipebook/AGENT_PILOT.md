@@ -63,6 +63,10 @@ new task families before considering a replacement checkpoint.
 
 ## Reproduce
 
+For a rule-based reference, [Tiny Machine](../machine/README.md#nanochat-integration)
+implements the supported instruction forms as a state machine. Use the same development
+episodes and record its results separately from the trained checkpoints.
+
 Use a v3 checkpoint with embedded tokenizer. Choose new output directories for
 each run. The data builder refuses to overwrite a directory.
 

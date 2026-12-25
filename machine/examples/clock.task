@@ -1,0 +1,6 @@
+# Simultaneous register updates, even when the rules depend on one another.
+state a = 0
+state b = 1
+next a = b
+next b = a + b
+emit a
