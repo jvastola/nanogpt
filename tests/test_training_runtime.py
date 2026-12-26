@@ -146,6 +146,33 @@ def test_studio_keeps_effective_batch_and_matches_vocabulary(tmp_path, monkeypat
         studio.main(["--plan", "--rows", "5"])
 
 
+def test_studio_pilot_has_fixed_mix_and_bounded_budget(tmp_path, monkeypatch):
+    data = fixture_data(tmp_path / "data")
+    report, output = tmp_path / "report.json", tmp_path / "trial"
+    flags = ["--pilot", "--device", "cpu", "--data", str(data), "--preset", "medium",
+             "--rows", "16", "--batches", "4,8", "--report", str(report), "--out", str(output)]
+    with pytest.raises(SystemExit):
+        studio.main(flags)
+    flags.extend(["--mix", "code=0.6,docs=0.4"])
+    studio.main(flags + ["--plan"])
+    assert not report.exists() and not output.exists()
+    monkeypatch.setattr(bench, "run_isolated", lambda args, _: {"tokens_per_s": 1000 * args.batch_size})
+    studio.main(flags)
+    result = json.loads(report.read_text())
+    cmd = shlex.split(result["command"])
+    opts = train.parse_args(cmd[cmd.index("train.py") + 1:])
+    assert result["training_tokens"] == opts.max_iters * 8192 == 2097152
+    assert result["seconds_at_synthetic_rate"] == result["training_tokens"] / 8000
+    assert opts.batch_size == 8 and opts.grad_accum == 2 and opts.warmup == 25
+    assert opts.fixed_windows == 64 and opts.eval_every == opts.save_every == 128
+    assert opts.strict_mix and opts.mix == opts.eval_mix == result["training_mix"] == flags[-1]
+    assert not output.exists()
+    original = report.read_bytes()
+    with pytest.raises(SystemExit):
+        studio.main(flags)
+    assert report.read_bytes() == original
+
+
 def test_benchmark_gradient_accumulation():
     args = bench.parse_args(["--backend", "pytorch", "--device", "cpu", "--grad-accum", "2"])
     torch.manual_seed(17)
