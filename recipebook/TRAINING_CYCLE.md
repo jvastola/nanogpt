@@ -113,6 +113,9 @@ python optimizer_sweep.py adamw --preset small --batch-size 32 --grad-accum 2 --
 
 ## Size the model against data and time
 
+For the refreshed corpus and the 128 GB Studio, see the
+[M1 Ultra plan](M1_ULTRA.md). The older v3 figures below use a different snapshot.
+
 Use the [upstream evidence](UPSTREAM.md) to choose comparisons. The [planner](../scaling_plan.py)
 reads stream lengths and vocabulary metadata. It never trains a model.
 

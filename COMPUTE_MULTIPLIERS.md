@@ -1,5 +1,9 @@
 # Nanochat roadmap — better answers and faster training
 
+The [M1 Ultra capability plan](recipebook/M1_ULTRA.md) prioritizes evidence
+retrieval and recovery from missing data, then compares three model sizes
+at a fixed token budget. It includes first-day checks for the Studio.
+
 **Current experiments** · The [Air run and follow-up checks](recipebook/AIR_EXPERIMENTS.md)
 measure answer exposure, tokenizer compression, held-out response prediction and
 complete generated tasks separately. The [curriculum comparison](recipebook/CURRICULUM.md)

@@ -132,25 +132,29 @@ mixtures from one checkpoint. The same mechanism can recover an interrupted run 
 
 ## Mac Studio setup
 
-On a 128 GB M1 Ultra, start with a planning estimate and then time the actual machine. These
-commands use synthetic tokens. The optional `--data` flag reads only the prepared `meta.json`
-to match vocabulary size and check the requested streams.
+The [M1 Ultra capability plan](recipebook/M1_ULTRA.md) maps practical project
+tasks to experiments on the 128 GB, 8 TB machine. Start with Medium. Use a
+prepared dataset directory on the target Mac. Sizing reads metadata only.
+Calibration measures synthetic tokens and prints a separate training command.
 
 ```bash
-uv run --no-default-groups python studio.py --plan --memory-gib 80
-uv run --no-default-groups python studio.py --preset tiny --batches 2,4 --report bench/smoke.json
-uv run --no-default-groups python studio.py --preset studio --batches 4,8,16 --rows 16 --repeat 3
+export DATA=data-refresh-20261225/ready/data
+sh recipebook/ultra.sh plan medium
+sh recipebook/ultra.sh plan studio
+sh recipebook/ultra.sh calibrate medium
 ```
 
-The last command compares microbatches and Muon batch sizes 1 and 4 at **16,384 tokens per
-optimizer update**. It writes timings and a suggested training command to `bench/studio.json`.
-Review the data, output path and token budget before running that command. The 80 GiB estimate
-leaves room for macOS and other apps. On Metal the tuner also caps its planning budget at 80%
-of the recommended working set when available. Watch memory pressure during calibration.
+The last command compares microbatches and Muon batch sizes 1 and 4 at
+**8,192 tokens per update**. The new calibration directory contains
+`timing.json` and a suggested 256-update pilot command with a fixed eight-stream
+mix. Use `studio-wide` to test 16,384 tokens per update separately. The tuner
+caps its 80 GiB planning ceiling at 80% of the recommended Metal working set
+when available. Watch memory pressure during calibration.
 
 On the 8 TB SSD, keep each corpus under a separate `data-*` directory and each training run
-under its own `out-*` directory. The disk estimate covers the best and latest checkpoints plus
-one temporary replacement. Budget separately for corpora, branch files and other retained runs.
+under its own `out-*` directory. The pilot disk estimate covers best, best-clean
+and latest checkpoints plus one temporary replacement. Budget separately for
+corpora, branch files and retained runs.
 See [framework benchmarks](recipebook/BENCHMARKS.md) for MLX comparisons and stage timings.
 The [opt-in Metal scorer](recipebook/METAL_EVAL.md) sped up one synthetic M1 evaluation
 forward pass by 1.10× over a passing compiled baseline. Recheck on the Studio before enabling it.
