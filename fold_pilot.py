@@ -132,6 +132,7 @@ def build(init, data, seed, diverse=False):
     if any(tok.token_to_id(t) is None for t in (USER, ASSISTANT, END, EOT)) or tok.get_vocab_size() > 65536:
         raise ValueError("Need a uint16 Nanochat tokenizer with chat markers")
     data.mkdir(parents=True, exist_ok=False)
+    tok.save(str(data / "tokenizer.json"))
     manifest = dict(init=str(init), iteration=base.get("iter"), seed=seed, diverse=diverse,
                     revision=revision(), splits={})
     for split, count in (("train", 128), ("valid", 16), ("test", 24), ("challenge", 32)):

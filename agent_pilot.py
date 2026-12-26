@@ -57,6 +57,7 @@ def build(init, data, count):
         streams[split] = np.concatenate(tokens).astype(np.uint16)
         manifest[split] = dict(tasks=len(rows), tokens=len(streams[split]))
     data.mkdir(parents=True, exist_ok=False)
+    tok.save(str(data / "tokenizer.json"))
     for split, stream in streams.items():
         stream.tofile(data / f"{split}_chat.bin")
     (data / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
