@@ -6,7 +6,7 @@ With no source flags, every local chat source found on this machine is used
   --claude-code [DIR]     Claude Code transcripts (default ~/.claude/projects); repeatable
   --claude-jsonl GLOB     loose Claude Code-format .jsonl, e.g. "~/Downloads/session-export-*/*.jsonl"
   --codex [DIR]           Codex CLI/Desktop sessions (default ~/.codex/sessions); repeatable
-                          With no chat flag at all, ~/llm-chat-archive/*/{claude-projects,codex-sessions} are added too
+                          Defaults include ~/chat-archive and ~/llm-chat-archive plus archived Codex sessions
   --opencode [DB]         OpenCode sessions (default ~/.local/share/opencode/opencode.db)
   --antigravity [DIR]     Antigravity conversations + plan/task/walkthrough docs (default ~/.gemini/antigravity)
   --chatgpt FILE          ChatGPT export conversations.json (Settings > Data controls > Export data)
@@ -31,6 +31,10 @@ import glob
 import os
 import random
 import re
+import tomllib
+import unicodedata
+from fractions import Fraction
+from itertools import chain
 from pathlib import Path
 
 import numpy as np
@@ -63,7 +67,7 @@ TOOL_ROLES = ("tool_call", "tool_result")
 # earlier session, so keeping these duplicates it.
 HARNESS_CONVERSATIONS = ("The following is the Codex agent history whose request action you are assessing",)
 
-CHAT_ARCHIVE = "~/llm-chat-archive"  # <name>/claude-projects and <name>/codex-sessions, added to the defaults
+CHAT_ARCHIVES = ("~/chat-archive", "~/llm-chat-archive")
 DEFAULTS = {
     "claude_code": "~/.claude/projects",
     "codex": "~/.codex/sessions",
@@ -450,18 +454,85 @@ def collect_chat_results(futures, args) -> tuple[list[str], dict]:
 # ---------------------------------------------------------------- tokenize
 
 
-def tokenizer_sample(groups: dict[str, list[str]], max_chars: int, seed: int) -> list[str]:
-    """All chat text plus a random sample of every other stream (code, history, ...), capped at max_chars."""
-    rng = random.Random(seed)
-    sample = list(groups.get("chat", []))
-    budget = max_chars - sum(map(len, sample))
-    rest = [d for k, docs in groups.items() if k != "chat" for d in docs]
-    for doc in rng.sample(rest, len(rest)):
-        if budget <= 0:
-            break
-        sample.append(doc)
-        budget -= len(doc)
-    return sample
+def tokenizer_weights(names, spec: str | None = None) -> dict[str, float]:
+    """Equal character shares by default. Explicit mixes must account for every stream."""
+    names = sorted(names)
+    if not names:
+        raise ValueError("No training streams available for the tokenizer")
+    if spec is None:
+        return {name: 1 / len(names) for name in names}
+    if spec.startswith("@"):
+        with open(spec[1:], "rb") as f:
+            spec = tomllib.load(f)["base"]["target"]
+    weights = {}
+    for item in spec.split(","):
+        key, sep, raw = item.partition("=")
+        key = key.strip()
+        if not sep or key in weights:
+            raise ValueError(f"Malformed or duplicate tokenizer weight: {item!r}")
+        weights[key] = float(raw)
+    if set(weights) != set(names):
+        raise ValueError(f"Tokenizer mix must name each stream exactly once: {names}. Use 0 to exclude.")
+    total = sum(weights.values())
+    if not np.isfinite(total) or total <= 0 or min(weights.values()) < 0:
+        raise ValueError("Tokenizer weights must be finite, nonnegative and have a positive sum")
+    return {name: weights[name] / total for name in names}
+
+
+def tokenizer_samples(streams, max_chars: int, weights: dict[str, float]) -> dict[str, list[str]]:
+    """Take a strict character budget from shuffled text iterators, without replacement.
+
+    Redistribute exhausted streams' quotas proportionally. Keep the unused tail of a partial
+    chunk in case that stream is allocated more text in the next round.
+    """
+    if max_chars < 1:
+        raise ValueError("Tokenizer character budget must be positive")
+    active = {g: iter(streams[g]) for g in sorted(weights) if weights[g] > 0}
+    result = {g: [] for g in weights}
+    remaining = max_chars
+    while active and remaining:
+        shares = {g: Fraction(str(weights[g])) for g in active}
+        total = sum(shares.values())
+        exact = {g: remaining * w / total for g, w in shares.items()}
+        quota = {g: int(v) for g, v in exact.items()}
+        # Largest remainders, with stream name as deterministic tie-break.
+        for g in sorted(active, key=lambda k: quota[k] - exact[k])[:remaining - sum(quota.values())]:
+            quota[g] += 1
+        for g, need in quota.items():
+            while need:
+                doc = next(active[g], None)
+                if doc is None:
+                    del active[g]
+                    break
+                if not doc:
+                    continue
+                if len(doc) > need:
+                    active[g] = chain((doc[need:],), active[g])
+                    doc = doc[:need]
+                result[g].append(doc)
+                need -= len(doc)
+                remaining -= len(doc)
+    return result
+
+
+def _shuffled_text(docs, seed: int, stream: str, chunk: int = 16384):
+    # A multi-megabyte session should not monopolize a small sample. Shuffle spans, preserving
+    # document boundaries. These cuts affect only BPE fitting, never the emitted model sequences.
+    spans = [(i, pos) for i, d in enumerate(docs) for pos in range(0, len(d), chunk)]
+    random.Random(f"{seed}:{stream}").shuffle(spans)
+    for i, pos in spans:
+        yield docs[i][pos:pos + chunk]
+
+
+def tokenizer_sample(groups: dict[str, list[str]], max_chars: int, seed: int,
+                     mix: str | None = None, report: dict | None = None) -> list[str]:
+    streams = {g: _shuffled_text(docs, seed, g) for g, docs in groups.items() if docs}
+    weights = tokenizer_weights(streams, mix)
+    samples = tokenizer_samples(streams, max_chars, weights)
+    if report is not None:
+        report.update(seed=seed, max_chars=max_chars, weights=weights,
+                      chars={g: sum(map(len, docs)) for g, docs in samples.items()})
+    return list(chain.from_iterable(samples.values()))
 
 
 def new_tokenizer(version: str = "v2", vocab_size: int = 8192):
@@ -486,9 +557,10 @@ def new_tokenizer(version: str = "v2", vocab_size: int = 8192):
     return tok, trainer
 
 
-def train_tokenizer(groups: dict[str, list[str]], vocab_size: int, max_chars: int, seed: int, version: str = "v2"):
+def train_tokenizer(groups: dict[str, list[str]], vocab_size: int, max_chars: int, seed: int,
+                    version: str = "v2", mix: str | None = None, report: dict | None = None):
     tok, trainer = new_tokenizer(version, vocab_size)
-    tok.train_from_iterator(tokenizer_sample(groups, max_chars, seed), trainer=trainer)
+    tok.train_from_iterator(tokenizer_sample(groups, max_chars, seed, mix, report), trainer=trainer)
     return tok
 
 
@@ -541,6 +613,8 @@ def main():
     ap.add_argument("--max-chars", type=int, default=4000, help="truncate non-tool chat messages (pasted logs etc.)")
     ap.add_argument("--max-file-bytes", type=int, default=256_000, help="skip code files larger than this")
     ap.add_argument("--tokenizer-chars", type=int, default=80_000_000, help="text budget for training the BPE")
+    ap.add_argument("--tokenizer-mix", help="BPE training character shares, e.g. chat=0.7,code=0.3 or "
+                    "@mixes.toml for [base].target. Defaults to equal shares per nonempty train stream.")
     ap.add_argument("--val-frac", type=float, default=0.05)
     ap.add_argument("--seed", type=int, default=1337)
     args = ap.parse_args()
@@ -550,9 +624,11 @@ def main():
         for k, v in DEFAULTS.items():
             setattr(args, k, [v] if k in ("claude_code", "codex") else v)
         # Include older transcripts saved in chat archives.
-        args.claude_code += sorted(glob.glob(os.path.expanduser(CHAT_ARCHIVE + "/*/claude-projects")))
-        args.codex += sorted(glob.glob(os.path.expanduser(CHAT_ARCHIVE + "/*/codex-sessions")))
-        print("no chat source given; using all local sources: " + ", ".join(DEFAULTS) + f" (+ {CHAT_ARCHIVE})")
+        args.codex.append("~/.codex/archived_sessions")
+        for root in CHAT_ARCHIVES:
+            args.claude_code += sorted(glob.glob(os.path.expanduser(root + "/*/claude-projects")))
+            args.codex += sorted(glob.glob(os.path.expanduser(root + "/*/codex-sessions")))
+        print("no chat source given; using all local sources: " + ", ".join(DEFAULTS) + " and archives")
 
     groups, stats = collect(args)
     if not any(groups.values()):
@@ -579,11 +655,33 @@ def main():
         rng.shuffle(docs)
         n_val = max(1, int(len(docs) * args.val_frac))
         splits[name] = {"val": docs[:n_val], "train": docs[n_val:]}
+
+    # --add-docs and overlapping code repositories may repeat a held-out document in train.
+    # Exclude exact matches across all streams, respecting the v2 tokenizer's normalization.
+    def fingerprint(doc):
+        text = unicodedata.normalize("NFC", doc) if args.tokenizer == "v2" else doc
+        return hashlib.sha256(text.encode()).digest()
+
+    heldout = {fingerprint(d) for sp in splits.values() for d in sp["val"]}
+    stats["excluded_train_docs"] = {}
+    for name, sp in splits.items():
+        n = len(sp["train"])
+        sp["train"] = [d for d in sp["train"] if fingerprint(d) not in heldout]
+        stats["excluded_train_docs"][name] = n - len(sp["train"])
+        if not sp["train"]:
+            raise SystemExit(f"No disjoint training documents for stream {name}. Add more distinct documents.")
         with open(os.path.join(args.out, f"sample_{name}.txt"), "w") as f:
-            f.write("".join(docs[n_val:])[:20_000])
+            remaining = 20_000
+            for doc in sp["train"]:
+                f.write(doc[:remaining])
+                remaining -= len(doc)
+                if remaining <= 0:
+                    break
 
     train_docs = {k: sp["train"] for k, sp in splits.items()}
-    tok = train_tokenizer(train_docs, args.vocab_size, args.tokenizer_chars, args.seed, args.tokenizer)
+    stats["tokenizer_sample"] = {}
+    tok = train_tokenizer(train_docs, args.vocab_size, args.tokenizer_chars, args.seed, args.tokenizer,
+                          args.tokenizer_mix, stats["tokenizer_sample"])
     tok.save(os.path.join(args.out, "tokenizer.json"))
     assert tok.get_vocab_size() <= 65535
 
