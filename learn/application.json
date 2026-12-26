@@ -1,0 +1,206 @@
+[
+  {
+    "id": "budget",
+    "track": "Systems",
+    "title": "What fits in a gigabyte?",
+    "principle": "Count the bytes you have to deploy. Weights, runtime, vocabulary, reference material and the largest temporary save all draw on the same budget.",
+    "example": "A model with 16,913,280 FP32 parameters needs 67,653,120 bytes for the raw weights. The complete training checkpoint also carries optimizer state. A local assistant can leave that state behind if it never trains.",
+    "build": "In the storage lab, fit a model, a reference shelf and two copies of the largest save under 1,000 MB. Keep at least 50 MB free. Try to reduce the runtime before deleting any reference material.",
+    "check": "Write the five costs in MB, add them and subtract from 1,000. Does the plan still fit while the old save and its replacement both exist?",
+    "questions": [
+      {
+        "q": "A device has 1,000 MB. Its runtime needs 200 MB, weights 620 MB and guide 80 MB. Two 60 MB saves must coexist during a write. Does it fit?",
+        "choices": [
+          "Yes, 40 MB free",
+          "No, 20 MB over",
+          "Yes, exactly full"
+        ],
+        "answer": 1,
+        "why": "The steady footprint is 960 MB. A second copy of the save brings the total to 1,020 MB."
+      },
+      {
+        "q": "You have 200 million parameters. Raw weights use two bytes per parameter. The runtime and tokenizer need 170 MB. How much remains from 1,000 MB?",
+        "choices": [
+          "630 MB",
+          "230 MB",
+          "430 MB"
+        ],
+        "answer": 2,
+        "why": "The weights take 400 MB. Subtract 400 and 170 from 1,000 to get 430 MB."
+      },
+      {
+        "q": "A local speech tool has 300 MB free after installation. A conversion keeps its 180 MB source and creates a 140 MB copy. How much more space does it need?",
+        "choices": [
+          "20 MB",
+          "40 MB",
+          "None"
+        ],
+        "answer": 0,
+        "why": "The intermediate state holds both files. Their total is 320 MB. The final file would fit but the conversion does not."
+      },
+      {
+        "q": "An offline Godot level ships 100 identical 2 MB meshes. One shared mesh plus 100 placement records at 1 kB each costs how much in decimal units?",
+        "choices": [
+          "200.1 MB",
+          "2.1 MB",
+          "102 MB"
+        ],
+        "answer": 1,
+        "why": "One 2 MB mesh plus 100,000 bytes of placements costs 2.1 MB. Instancing represents repeated structure once."
+      }
+    ]
+  },
+  {
+    "id": "evidence",
+    "track": "Agents",
+    "title": "Follow the evidence",
+    "principle": "Separate the goal, the evidence required to reach it and the stopping rule. Change an irrelevant detail and the action should stay the same. Change a dependency and the action should follow it.",
+    "example": "An index points to blue.txt. A second file, gold.txt, contains the same digits. A verifier that checks only the digits cannot tell which file the agent read.",
+    "build": "Sketch one file lookup. Replace a distracting filename, then change the target in the index. Before each change, write down the ordered reads a correct policy should make.",
+    "check": "The first trace is unchanged. The second includes the new target. Any call after the verified answer fails the stop rule.",
+    "questions": [
+      {
+        "q": "An agent must read an index, follow its link and report a code. A decoy holds the same code. Which observation distinguishes a correct run?",
+        "choices": [
+          "The final code",
+          "The number of generated tokens",
+          "The ordered reads and the final code"
+        ],
+        "answer": 2,
+        "why": "A matching answer can be accidental. The ordered reads establish how the agent obtained it."
+      },
+      {
+        "q": "The prompt says to ignore old.txt and read live.txt. You move the ignore clause from the beginning to the end. Which action should change?",
+        "choices": [
+          "No action",
+          "Read old.txt instead",
+          "Read both files"
+        ],
+        "answer": 0,
+        "why": "The exclusion has the same meaning in both positions. The required evidence has not changed."
+      },
+      {
+        "q": "An asset manifest now points to mesh B instead of mesh A. Both have the same triangle count. What should the loader use?",
+        "choices": [
+          "Either one",
+          "Mesh B",
+          "Whichever is already cached"
+        ],
+        "answer": 1,
+        "why": "The manifest controls which asset to use. Equal counts do not establish identical geometry or identity."
+      },
+      {
+        "q": "A data job succeeds only if it uses the current train split. Two splits have the same size. What should the review check?",
+        "choices": [
+          "Batch size",
+          "Final training loss alone",
+          "The identity of the split actually loaded"
+        ],
+        "answer": 2,
+        "why": "Equal size and plausible loss are weak evidence. Record the split version used at execution."
+      }
+    ]
+  },
+  {
+    "id": "clock",
+    "track": "Agents",
+    "title": "One clock, many updates",
+    "principle": "A synchronous tick reads the old state for every rule. Compute each proposed value first. Commit them together only if every rule can finish.",
+    "example": "With a = 2 and b = 3, next a = b and next b = a + b gives (3, 5). Updating a too early makes the second rule read 3 + 3.",
+    "build": "Use the clock lab. Predict five successive pairs on paper starting from (0, 1). Run five ticks and compare. Write the version with in-place assignments and locate its first disagreement.",
+    "check": "The simultaneous pairs end at (5, 8). A sequential overwrite gives (1, 2) on its very first step.",
+    "questions": [
+      {
+        "q": "At the start of a tick a = 3 and b = 8. The rules are next a = b and next b = a. Which pair should be committed?",
+        "choices": [
+          "(8, 3)",
+          "(8, 8)",
+          "(3, 3)"
+        ],
+        "answer": 0,
+        "why": "A simultaneous swap reads both old values before replacing either."
+      },
+      {
+        "q": "A tick updates position and velocity. Start at x = 10 and v = 3. The rules are next x = x + v and next v = v + 2. What is the new pair?",
+        "choices": [
+          "(15, 5)",
+          "(13, 5)",
+          "(13, 3)"
+        ],
+        "answer": 1,
+        "why": "The specified position rule reads the old velocity, so the new position is 13. Both updates commit together."
+      },
+      {
+        "q": "A simulation step needs two sensor readings. One is missing. Under a rule requiring simultaneous complete updates, what should it do?",
+        "choices": [
+          "Advance the available sensor only",
+          "Replace the missing value with zero",
+          "Keep the prior state and request the missing reading"
+        ],
+        "answer": 2,
+        "why": "Partial commits would mix observations from different steps. A missing fact is not a zero measurement."
+      },
+      {
+        "q": "All cells in a grid should advance from the same prior frame. How can independent workers update adjacent cells safely?",
+        "choices": [
+          "Read the old grid and write distinct cells of a new grid",
+          "Overwrite the old grid as soon as each value is ready",
+          "Choose a different worker order every frame"
+        ],
+        "answer": 0,
+        "why": "Two buffers separate reads from writes. Once every cell is complete, swap the buffers."
+      }
+    ]
+  },
+  {
+    "id": "transfer",
+    "track": "Agents",
+    "title": "Can the skill travel?",
+    "principle": "Test the same idea in a new setting. Keep a set of problems out of the practice loop so the next test can reveal which rule transferred.",
+    "example": "Your agent pilot passed all 24 standard tasks and their rewordings. Adding an irrelevant filename dropped the higher-rate pilot to 14 of 24. This is a reason to test how it chooses evidence.",
+    "build": "Choose a rule you used in the fold lab. Find a different project where it applies. Predict one edit that should preserve the output and one that should change it. Test both and save your evidence.",
+    "check": "Your example names what stayed fixed, what changed, and an observation that would prove the prediction wrong. Count a pass only if both edits behave as predicted.",
+    "questions": [
+      {
+        "q": "You want to know whether you can transfer a rule about caching. Which test gives the strongest evidence?",
+        "choices": [
+          "Repeat a solved example with the answer visible",
+          "Predict a safe reuse in a new domain and verify it",
+          "Read the rule three more times"
+        ],
+        "answer": 1,
+        "why": "Using the rule on a new task tests whether you can identify the relevant dependencies yourself."
+      },
+      {
+        "q": "You changed your training recipe after studying every failure on your final evaluation. How should you treat those cases now?",
+        "choices": [
+          "As independent final evidence",
+          "As extra training data only",
+          "As development cases, with a fresh final set"
+        ],
+        "answer": 2,
+        "why": "The observed cases guided your choice. Keep them for regression checks and use unseen cases for the final comparison."
+      },
+      {
+        "q": "A tool model passes every new filename in a familiar sentence. What test probes whether it ignores irrelevant evidence?",
+        "choices": [
+          "Add a decoy before and after the target",
+          "Generate a thousand more names in the same sentence",
+          "Increase the output limit"
+        ],
+        "answer": 0,
+        "why": "Changing where the decoy appears tests a shortcut based on the first or last name."
+      },
+      {
+        "q": "You solved a geometry exercise last week. What gives the clearest evidence of retention and application today?",
+        "choices": [
+          "Recognizing its screenshot",
+          "Solving a new joint-transform problem before opening notes",
+          "Matching the exact wording from memory"
+        ],
+        "answer": 1,
+        "why": "The new setting requires choosing and applying a rule. Check the result with a distance measurement."
+      }
+    ]
+  }
+]

@@ -20,5 +20,9 @@ posttrain/data/
 posttrain/data.before-clean-*/
 posttrain/adapters/
 posttrain/fused/
+# Offline lessons, generated bundles and personal progress backups
+jv-learning*.json
+JV-Learning-Lab.html
+JV-Learning-Kit.zip
 __pycache__/
 .pytest_cache/
