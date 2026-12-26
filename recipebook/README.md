@@ -4,6 +4,9 @@ Everything needed to keep improving the small models on the training Mac (the Ai
 
 | file | what |
 |---|---|
+| [AIR_EXPERIMENTS.md](AIR_EXPERIMENTS.md) | Reproducing the paired sampler screen, eight-stream tokenizer sweep and post-training retention checks |
+| [CAPABILITY_UPDATE.md](CAPABILITY_UPDATE.md) | Paired training runs, new transfer problems, ordinary chat regression and a runnable specialist |
+| [CURRICULUM.md](CURRICULUM.md) | Training-only skill checks, adaptive label allocation and length grouping at fixed update counts |
 | [TRAINING_CYCLE.md](TRAINING_CYCLE.md) | Optimizer selection, data coverage, model sizing and the path to post-training |
 | [UPSTREAM.md](UPSTREAM.md) | Research checkpoints, GitHub revisions and when to reconsider a decision |
 | [AGENT_PILOT.md](AGENT_PILOT.md) | A tool-use experiment on in-memory files with exact episode scoring |

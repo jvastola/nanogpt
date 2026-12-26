@@ -1,4 +1,9 @@
-# Research checkpoints · 24 December 2026
+# Research checkpoints · 26 December 2026
+
+On December 26, the default branches of nanochat, modded-nanogpt and
+autoresearch still matched the three December 24 revisions below. The
+[capability study](CAPABILITY_UPDATE.md) adds newer research on verification,
+training environments, soft targets and transfer, alongside our local trials.
 
 These are source revisions and experiment notes. A model checkpoint stores weights
 and sometimes optimizer state. A source revision records exactly which claims and

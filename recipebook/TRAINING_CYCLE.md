@@ -1,5 +1,8 @@
 # Choosing the next training run
 
+See the [Air run and follow-up experiments](AIR_EXPERIMENTS.md) for the
+completed 81.92M-token run, measured exposure and the paired development checks.
+
 **Target a useful personal assistant that can complete bounded tasks.** Our
 [decoder-only GPT](../model.py) learns the next token. Chat is one interface.
 [Assistant-only SFT](../sft.py) trains replies and tool calls. An agent needs a

@@ -5,12 +5,33 @@ Apple Silicon (MPS), CUDA, or CPU. The same causal language model can complete c
 template or propose tool calls. An external runtime supplies observations and executes tools.
 Measure [whole tasks](agent_tasks.py) before relying on the model as an agent.
 
+The [Air experiments and next-run guide](recipebook/AIR_EXPERIMENTS.md) compares
+the refreshed model to v3 on the same conversations and 48 generated tasks.
+It includes the [paired sampling plan](recipebook/air_screen.toml), the tokenizer
+comparison, and the post-training commands. Keep the refreshed base as the
+general checkpoint. The candidate fine-tunes improved task completion but lost
+accuracy on ordinary assistant text.
+
+The [December 26 capability study](recipebook/CAPABILITY_UPDATE.md) tests
+paired examples, unfamiliar instructions, longer tool chains, retention and
+reward variation. Try the specialist with [sandbox_agent.py](sandbox_agent.py)
+using synthetic files you supply. It never runs shell commands.
+
+The [curriculum experiment](recipebook/CURRICULUM.md) checks a checkpoint
+on separate training problems, then allocates a fixed number of labels to
+each update. [Run the comparison](recipebook/curriculum.sh) to measure
+adaptive scheduling, padding and generated-task performance.
+
 For deterministic tasks, [Tiny Machine](machine/README.md) compiles short rules into
 bytecode. It can follow a virtual file reference, update several registers on a shared
 tick and decide when a cached result needs refreshing. It runs independently of the model.
 For local reference lookup, run `python utility_search.py --build` once, then
 `python utility_search.py Muon learning rate`. The read-only search returns
 matching guide sections with source paths and line numbers.
+
+The [personal learning lab](learn/README.md) turns Seraph geometry, parallelism,
+Nanochat experiments and agent traces into an offline course. Run
+`python3 learn/build.py` and open `out-learning/JV-Learning-Lab.html`.
 
 Your data stays local. `data/`, `out/` and `*.log` are gitignored, and secrets/emails are redacted during prep.
 
@@ -42,6 +63,46 @@ uv run python chat.py --role user        # model plays *you*
 uv run python chat.py --raw --prompt "func _physics_process(delta):"   # free-running text / code
 uv run pytest
 ```
+
+## Refreshing chat from two Macs and a PC
+
+The default preparation discovers archives in `~/chat-archive/*` and
+`~/llm-chat-archive/*` and uncompressed rollouts in `~/.codex/archived_sessions`.
+For a refresh of the existing eight-stream v3 dataset, use the steps below.
+They require the project environment, `zstd`, a mounted home directory on the
+second Mac, and its original `shards-mac/chat.jsonl`. Choose a fresh run name.
+
+```sh
+umask 077
+work="data-refresh-$(date +%Y%m%d-%H%M%S)"
+mkdir "$work"
+air="${AIR_HOME:?Set AIR_HOME to the other Mac account directory on the mounted drive}"
+cp -R "$air/nanogpt-chat/data-v3" "$work/base"
+cp "$air/nanogpt-chat/shards-mac/chat.jsonl" "$work/base/"
+python pc_chat_archive.py --zip ~/Downloads/claude-gemini-codex-chats-past-year.zip --out "$work/pc"
+python refresh_chats.py collect --air-home "$air" --pc "$work/pc" --work "$work/records"
+python refresh_chats.py build --base "$work/base" --work "$work/records" --out "$work/ready"
+python verify_training_data.py --base "$work/base" --data "$work/ready/data" --rebuilt-chat
+```
+
+The importer stages supported files only. It expands compressed Codex rollouts
+and skips encrypted Gemini files. Collection includes live sessions, Claude
+session exports, local archives on both Macs and the second Mac’s earlier
+source mirror. It uses the plain rollout when a compressed copy also exists.
+The builder checks the old validation split against the original v3 tokenizer,
+rebuilds chat from available logs, keeps related prompts together, and copies
+the remaining streams unchanged. Review `ready/counts.json` before training.
+The output dataset is `ready/data`. The formatted sources are in `ready/chat`.
+New builds also write `ready/provenance.jsonl` with split groups, source labels,
+hashed identifiers, earlier matches and token offsets. Treat all three as private
+even after automated redaction. Matching an opener keeps conversations on the
+same side of the split. Replacing history requires stronger evidence.
+
+The dedicated Air launcher in `air_run.py` assumes a separate run directory
+with these data files, the training scripts and `mixes.toml`, next to the
+original `nanogpt-chat` checkout. Its default `check` verifies the v3 files,
+audits repeated passages and checks one forward and backward pass on Metal.
+Only `start` launches training.
 
 ## Roadmap
 
@@ -173,6 +234,12 @@ Code files become `<|file|>repo/path\n<source><|endoftext|>`. Use `--no-thinking
 | `sources.py` | One loader per source (above). |
 | `prepare.py` | Cleans, redacts, dedups and formats. Trains a byte-level BPE tokenizer (8192 tokens by default) on your own corpus, then writes separate `chat` and `code` token streams (`{train,val}_{chat,code}.bin`). |
 | `tokenizer_bench.py` | Compares tokenizers (ours at several vocab sizes, plus open-model tokenizer.json files) by chars/token on your held-out data, with the embedding cost of each vocab size. |
+| `exposure.py`, `chat_sampling.py` | Replay a token budget, separate assistant text from calls and traces, and test complete exchanges without repeating target positions within a pass. |
+| `sft.py`, `sft_mix.py` | Fine-tune ordinary replies by default, or choose action, stop, legacy or mixed objectives. Record supervised token quotas and compare against the base at step zero. |
+| `verified_tasks.py`, `sequence_eval.py` | Generate disjoint tasks and grade complete greedy episodes with simulated tools, evidence and explicit stops. |
+| `practice.py`, `transfer_eval.py` | Train on related situations where one detail changes the correct action. Check generalization on independently written development problems. |
+| `rollout_probe.py`, `sandbox_agent.py` | Measure reward variation before RL or run a single simulated exchange with an in-memory file map. |
+| `compare_candidates.py` | Screen development task gains against pooled and per-document answer retention on identical tokens. |
 | `bpc_eval.py` | Scores a checkpoint on val streams, any Claude Code session, or a glob of code files, in nats/token and bits/char (comparable across tokenizers). |
 | `transcript.py` | Renders one Claude Code session as Markdown, plus the exact tokens the model would train on. |
 | `model.py` | Decoder-only transformer: RMSNorm, RoPE, `scaled_dot_product_attention` (causal), GELU MLP, tied embeddings, GPT-2 residual init. |

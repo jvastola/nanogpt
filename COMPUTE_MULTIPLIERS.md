@@ -1,5 +1,11 @@
 # Nanochat roadmap — better answers and faster training
 
+**Current experiments** · The [Air run and follow-up checks](recipebook/AIR_EXPERIMENTS.md)
+measure answer exposure, tokenizer compression, held-out response prediction and
+complete generated tasks separately. The [curriculum comparison](recipebook/CURRICULUM.md)
+measures the cost of checking known answers, adapting how labels are spent
+and grouping similarly sized training examples.
+
 **Goal — make nanogpt-chat more useful on real requests.** A good answer follows the instructions,
 uses evidence from the conversation or repository, and stops when the task is done. Track how
 often the model succeeds on the first try and what that costs in training time and inference latency.
