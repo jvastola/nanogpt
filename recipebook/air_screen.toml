@@ -1,0 +1,49 @@
+# From a fresh experiment directory with the eight-stream snapshot in data/.
+# Only the first two arms run by default. Budget = 4 x 256 x 8192 tokens.
+[base]
+flags = "--data data --preset small --recipe nanochat-muon --sampling shuffle --strict-mix --mix chat=.40,code=.10,history=.12,godot=.08,rust=.08,lean=.08,docs=.09,c=.05 --eval-mix chat=.40,code=.10,history=.12,godot=.08,rust=.08,lean=.08,docs=.09,c=.05 --max-iters 256 --warmup 25 --eval-every 256 --eval-iters 2"
+target = "chat=.40,code=.10,history=.12,godot=.08,rust=.08,lean=.08,docs=.09,c=.05"
+metric = "answer_doc_bpt"
+quantize = false
+counterbalance = true
+
+[[experiment]]
+name = "baseline"
+seeds = 2
+prediction = "Reference shuffled blocks"
+
+[[experiment]]
+name = "aligned"
+flags = "--chat-aligned"
+seeds = 2
+prediction = "Lower answer bits per token at equal document weight"
+
+[[experiment]]
+name = "observations"
+flags = "--chat-aligned --observation-weight .25"
+compare = "aligned"
+seeds = 2
+optional = true
+prediction = "Lower answer loss with unchanged exposure"
+
+[[experiment]]
+name = "less_code"
+flags = "--chat-aligned --mix chat=.43,code=.07,history=.12,godot=.08,rust=.08,lean=.08,docs=.09,c=.05"
+compare = "aligned"
+seeds = 2
+optional = true
+prediction = "Test code retention before reducing repeats at full budget"
+
+[[experiment]]
+name = "input_skip"
+flags = "--input-skip"
+seeds = 2
+optional = true
+prediction = "Lower clean answer loss at similar update cost"
+
+[[experiment]]
+name = "factorized"
+flags = "--embed-bottleneck 192"
+seeds = 2
+optional = true
+prediction = "Lower cost with a smaller tied embedding table"

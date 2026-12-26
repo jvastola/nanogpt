@@ -60,6 +60,7 @@ class GPTConfig:
     embed_norm: bool = False
     z_loss: float = 0.0
     n_kv_head: int = 0
+    input_skip: bool = False
 
 
 def layer_order(n_layer: int, recur: str) -> list[int]:
@@ -236,6 +237,9 @@ class GPT(nn.Module):
         self.drop = nn.Dropout(cfg.dropout)
         self.blocks = nn.ModuleList(Block(cfg, i) for i in range(cfg.n_layer))
         self.order = layer_order(cfg.n_layer, cfg.recur)
+        # One scalar per transition, including repeated passes. There is no
+        # transition before block zero, where the two inputs would be identical.
+        self.input_gain = nn.Parameter(torch.zeros(len(self.order) - 1)) if cfg.input_skip else None
         self.ln_f = RMSNorm(cfg.n_embd)
         self.lm_head = nn.Linear(e, cfg.vocab_size, bias=False)
         if not cfg.untie:
@@ -295,9 +299,12 @@ class GPT(nn.Module):
         end = start + T
         assert end <= self.cfg.block_size, f"sequence {end} > block_size {self.cfg.block_size}"
         x = self.drop(self.embed(idx))
+        original = x
         cos, sin = self.rope_cos[start:end], self.rope_sin[start:end]
         mid = None
         for j, i in enumerate(self.order):
+            if j and self.input_gain is not None:
+                x = x + self.input_gain[j - 1].to(x.dtype) * original
             x = self.blocks[i](x, cos, sin, cache, j)
             if self.backout_lambda is not None and j == len(self.order) // 2 - 1:
                 mid = x

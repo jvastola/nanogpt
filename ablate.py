@@ -48,7 +48,7 @@ def load_plan(path: str) -> tuple[dict, list[dict]]:
 
 @torch.no_grad()
 def evaluate_model(model, data: str, streams: list[str], windows: int, device: str, label: str = "fp32",
-                   batch_size: int = 16, head_chunk_size: int = 0, *, metal_eval=False) -> dict:
+                   batch_size: int = 16, head_chunk_size: int = 0, *, metal_eval=False, prepared=None) -> dict:
     """Full attention context, but project only scored rows. Bound vocabulary scratch space independently."""
     model.eval()
     out = {}
@@ -58,7 +58,8 @@ def evaluate_model(model, data: str, streams: list[str], windows: int, device: s
                 model.cfg.vocab_size > 16384 or not hasattr(torch.mps, "compile_shader")):
             raise ValueError("--metal-eval needs MPS with compile_shader, softcap 15 and vocabulary <=16384")
         from metal_eval import capped_loss
-    for g, batch in fixed_windows(data, streams, T, windows).items():
+    batches = fixed_windows(data, streams, T, windows) if prepared is None else prepared
+    for g, batch in batches.items():
         losses = []
         for i in range(0, len(batch.x), batch_size):
             x = torch.from_numpy(batch.x[i:i+batch_size]).to(device)
@@ -82,7 +83,11 @@ def fixed_eval(ckpt_dir: str, data: str, streams: list[str], windows: int, devic
                batch_size=16, head_chunk_size=0, *, metal_eval=False) -> dict:
     from model import GPT, GPTConfig
 
-    ckpt = torch.load(os.path.join(ckpt_dir, "ckpt.pt"), map_location="cpu")
+    ckpt = torch.load(os.path.join(ckpt_dir, "ckpt.pt"), map_location="cpu", weights_only=True)
+    if "tokenizer" in ckpt:
+        from tokenizers import Tokenizer
+        if Tokenizer.from_str(ckpt["tokenizer"]).to_str() != Tokenizer.from_file(str(Path(data) / "tokenizer.json")).to_str():
+            raise ValueError("checkpoint and evaluation tokenizers differ")
     model = GPT(GPTConfig(**ckpt["config"]))
     out = {"params": sum(p.numel() for n, p in model.named_parameters() if not n.startswith("mtp."))}
     for label, bits in (("fp32", 0), ("int8", 8), ("int4", 4)):
@@ -133,7 +138,7 @@ def run_id(flags, windows, quantize, metal_eval=False):
     if metal_eval:
         key.update((Path(HERE) / "metal_eval.py").read_bytes())
     for name in ("train.py", "model.py", "optim.py", "ablate.py", "fixed_windows.py", "compute_runtime.py",
-                 "run_state.py", "prepare.py"):
+                 "run_state.py", "prepare.py", "chat_roles.py", "chat_sampling.py"):
         key.update((Path(HERE) / name).read_bytes())
     root = Path(HERE) / args.data
     for p in sorted([*root.glob("*.bin"), root / "meta.json", root / "tokenizer.json"]):
@@ -170,6 +175,9 @@ def run(args):
     if args.only:
         keep = set(args.only.split(","))
         jobs = [j for j in jobs if j[0]["name"] in keep]
+    if base.get("counterbalance"):
+        order = {e["name"]: i for i, e in enumerate(exps)}
+        jobs.sort(key=lambda j: (j[1], (-1 if j[1] % 2 else 1) * order[j[0]["name"]]))
     if args.shard:
         i, n = map(int, args.shard.split("/"))
         jobs = [j for k, j in enumerate(jobs) if k % n == i]
@@ -194,7 +202,7 @@ def run(args):
         run_info = json.loads((Path(ckpt_dir) / "run.json").read_text())
         resolved = run_info["args"]
         data = os.path.join(HERE, resolved["data"])
-        mix = run_info["mix"]
+        mix = run_info["target_mix"]
         eval_start = time.time()
         try:
             m = fixed_eval(ckpt_dir, data, list(mix), args.windows, run_info["device"], quantize,
@@ -214,6 +222,8 @@ def run(args):
                "metrics": m, "score": weighted(m, mix), "score_int4": weighted(m, mix, "int4") if quantize else None,
                "score_clean": weighted(m, mix, "clean") if all(f"clean_{g}" in m for g in mix) else None,
                "score_reply": m.get("fp32_chat_reply"), "score_clean_reply": m.get("clean_chat_reply"),
+               "answer_bpt": m.get("clean_chat_answer_bpt"), "answer_doc_bpt": m.get("clean_chat_answer_doc_bpt"),
+               "call_bpt": m.get("clean_chat_call_bpt"),
                "score_agent": m.get("fp32_chat_agent"),
                "score_int8": weighted(m, mix, "int8") if quantize else None, "params": params, "minutes": round(minutes, 1),
                "host": socket.gethostname(), "time": time.time()}
@@ -248,12 +258,14 @@ def report(args):
     lines = ["# Ablation report", "", f"Base: `{base['flags']}`", "",
              f"Objective weighting: {target or 'training mix'}. Lower bits/char is better.",
              "Clean excludes complete scored suffixes found verbatim in any training stream. "
-             "Reply includes only assistant and tool-call tokens. A dash means no measurement.", "",
-             "| experiment | runs | score | clean | reply | clean reply | int4 | train s | params | min | prediction |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
+             "Legacy reply includes traces and tool calls. Answer and call columns are separate clean bits/token. "
+             "Doc averages give each represented answer document equal weight. A dash means no measurement.", "",
+             "| experiment | runs | score | clean | reply | clean reply | answer | answer doc | call | int4 | train s | params | min | prediction |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
     for name in sorted(by, key=lambda n: order.get(n, 999)):
         rs = by[name]
-        cells = [cell(rs, k) for k in ("score", "score_clean", "score_reply", "score_clean_reply", "score_int4",
+        cells = [cell(rs, k) for k in ("score", "score_clean", "score_reply", "score_clean_reply",
+                                       "answer_bpt", "answer_doc_bpt", "call_bpt", "score_int4",
                                        "train_seconds")]
         lines.append(f"| {name} | {len(rs)} | " + " | ".join(cells) +
                      f" | {rs[0]['params']/1e6:.2f}M | {np.mean([r['minutes'] for r in rs]):.1f} | "

@@ -374,7 +374,7 @@ function render() {
   st.innerHTML = D.running
     ? '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>running'
     : '<svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1.5" fill="currentColor"/></svg>not running';
-  if (D.config) $("cfg").textContent = `${D.config.params_m}M params · ${D.config.device}`;
+  if (D.config) $("cfg").textContent = [D.experiment, `${D.config.params_m}M params`, D.config.device].filter(Boolean).join(" · ");
   $("updated").textContent = "updated " + new Date(D.updated * 1000).toLocaleTimeString();
 
   // tiles
@@ -432,7 +432,7 @@ function renderStatus() {
     const state = j.running ? `<span class="pill run"><span class="dot" style="background:var(--good)"></span>running</span>`
                             : `<span class="pill stop">idle</span>`;
     return `<div class="job"><div class="top"><span class="name">${esc(j.name)}</span>${state}` +
-      (p ? `<span class="note">${p[0]} / ${p[1]} repos${j.failed ? ` · <span class="warn">${j.failed} failed</span>` : ""}</span>` : "") +
+      (p ? `<span class="note">${p[0]} / ${p[1]} ${j.name === "ablations" ? "runs" : "items"}${j.failed ? ` · <span class="warn">${j.failed} failed</span>` : ""}</span>` : "") +
       (j.note ? `<span class="note">${esc(j.note)}</span>` : "") + `<span class="note">${esc(j.log)}</span></div>` +
       (pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : "") +
       (j.tail.length ? `<pre>${esc(j.tail.join("\n"))}</pre>` : "") + "</div>";
@@ -448,9 +448,9 @@ function renderStatus() {
   if (A && A.rows.length) {
     $("ab-sub").textContent = A.baseline != null ? `baseline ${A.baseline.toFixed(4)} · noise ±${A.noise.toFixed(4)} · lower is better` : "waiting for baseline";
     const cls = (v) => v === "better" ? ' style="color:var(--good);font-weight:600"' : v === "worse" ? ' class="warn"' : "";
-    $("ablations").innerHTML = "<table><tr><th>experiment</th><th>runs</th><th>bits/char</th><th>Δ</th><th>verdict</th><th>int4</th><th>predicted</th></tr>" +
+    $("ablations").innerHTML = "<table><tr><th>experiment</th><th>runs</th><th>bits/char</th><th>Δ</th><th>BPC vs base</th><th>answer bits/token · doc avg</th><th>int4</th><th>predicted</th></tr>" +
       A.rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${r.runs}</td><td>${r.score.toFixed(4)}</td><td>${r.delta == null ? "" : (r.delta > 0 ? "+" : "") + r.delta.toFixed(4)}</td>` +
-        `<td${cls(r.verdict)}>${esc(r.verdict)}</td><td>${r.int4.toFixed(4)}</td><td style="text-align:left">${esc(r.prediction)}</td></tr>`).join("") + "</table>";
+        `<td${cls(r.verdict)}>${esc(r.verdict)}</td><td>${r.answer_doc_bpt?.toFixed(4) ?? "—"}</td><td>${r.int4?.toFixed(4) ?? "—"}</td><td style="text-align:left">${esc(r.prediction)}</td></tr>`).join("") + "</table>";
   }
   // machine
   const y = S.system;

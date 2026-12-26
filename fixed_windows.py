@@ -14,6 +14,7 @@ import numpy as np
 from tokenizers import Tokenizer
 
 import prepare
+import chat_roles
 
 
 def training_matches(targets: np.ndarray, paths: list[Path]) -> np.ndarray:
@@ -102,13 +103,13 @@ def _cached_matches(targets, signature, streams, T, windows):
     return matches
 
 
-def _scored_roles(ids, tok, starts, targets):
+def _scored_roles(ids, tok, starts, targets, *, detailed=False):
     """Forward-fill roles only on sorted, disjoint suffixes and their preceding control token."""
     control = np.zeros(65536, dtype=bool)
     for tag in prepare.SPECIAL_TOKENS:
         # ULTRA is not a boundary in prepare.role_ids.
         i = tok.token_to_id(tag)
-        if i is not None and tag != prepare.ULTRA:
+        if i is not None and (detailed or tag != prepare.ULTRA):
             control[i] = True
     if not control.any():
         return np.zeros_like(targets, dtype=np.uint8)
@@ -128,7 +129,8 @@ def _scored_roles(ids, tok, starts, targets):
             end = left
         packed[i, 0] = marker
         previous = start
-    return prepare.role_ids(packed.ravel(), tok).reshape(packed.shape)[:, 1:]
+    classifier = chat_roles.classify if detailed else prepare.role_ids
+    return classifier(packed.ravel(), tok).reshape(packed.shape)[:, 1:]
 
 
 @dataclass
@@ -140,6 +142,8 @@ class Windows:
     roles: np.ndarray | None = None
     role_chars: np.ndarray | None = None
     clean: np.ndarray | None = None
+    detailed_roles: np.ndarray | None = None
+    documents: np.ndarray | None = None
 
     def scores(self, stream: str, nll: np.ndarray, label: str) -> dict:
         """Keep the old denominator for historical scores. Audit only full precision."""
@@ -163,6 +167,20 @@ class Windows:
                     out[key] = float(bits[mask].sum() / chars)
             out["reply_tokens"] = int(reply.sum())
             out["clean_reply_tokens"] = int(reply[keep].sum())
+        if self.detailed_roles is not None:
+            for role in (chat_roles.ANSWER, chat_roles.CALL, chat_roles.TRACE, chat_roles.RESULT):
+                key = f"clean_chat_{chat_roles.NAMES[role]}"
+                mask = (self.detailed_roles == role) & keep[:, None]
+                out[key + "_tokens"] = int(mask.sum())
+                if not mask.any():
+                    continue
+                values = bits[mask]
+                out[key + "_bpt"] = float(values.mean())
+                if self.documents is not None:
+                    _, doc = np.unique(self.documents[mask], return_inverse=True)
+                    counts = np.bincount(doc)
+                    out[key + "_docs"] = len(counts)
+                    out[key + "_doc_bpt"] = float(np.mean(np.bincount(doc, weights=values) / counts))
         return out
 
 
@@ -195,6 +213,10 @@ def _prepare(signature, streams: tuple[str, ...], T: int, windows: int) -> dict[
         batch = Windows(ids[pos].astype(np.int64), y.astype(np.int64), cpt, chars)
         if g == "chat":
             batch.roles = _scored_roles(ids, tok, scored[:, 0], y)
+            batch.detailed_roles = _scored_roles(ids, tok, scored[:, 0], y, detailed=True)
+            eot = tok.token_to_id(prepare.EOT)
+            if eot is not None:
+                batch.documents = np.searchsorted(np.flatnonzero(ids == eot), scored)
             lens = np.array([len(tok.decode([i], skip_special_tokens=False)) for i in range(tok.get_vocab_size())])
             batch.role_chars = lens[y]
         result[g] = batch

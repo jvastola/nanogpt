@@ -195,9 +195,12 @@ def ablations(root: str) -> dict:
     rows = []
     for name, rs in by.items():
         s = sum(r["score"] for r in rs) / len(rs)
-        s4 = sum(r["score_int4"] for r in rs) / len(rs)
+        scores4 = [r["score_int4"] for r in rs if r.get("score_int4") is not None]
+        s4 = sum(scores4) / len(scores4) if scores4 else None
+        answers = [r["answer_doc_bpt"] for r in rs if r.get("answer_doc_bpt") is not None]
         d = s - b if b is not None else None
         rows.append({"name": name, "runs": len(rs), "score": s, "delta": d, "int4": s4,
+                     "answer_doc_bpt": sum(answers) / len(answers) if answers else None,
                      "verdict": "" if name == "baseline" or d is None else
                      ("better" if d < -noise else "worse" if d > noise else "within noise"),
                      "prediction": rs[0].get("prediction", "")})
@@ -223,6 +226,14 @@ def metrics(root: str, log: str = "train.log") -> dict:
     evals: dict[int, dict] = {}
     config, tokens_per_iter, cpt = None, None, {}
     path = os.path.join(root, os.path.basename(log))
+    experiment = None
+    if log == "train.log" and not os.path.exists(path):
+        # An isolated sweep has one log per arm. Follow the newest without
+        # combining curves or shadowing a normal training job.
+        candidates = glob.glob(os.path.join(root, "ablations", "runs", "*-s*.log"))
+        if candidates:
+            path = max(candidates, key=os.path.getmtime)
+            experiment = os.path.basename(path)[:-4]
     first = True
     if os.path.exists(path):
         for line in open(path, errors="replace"):
@@ -247,6 +258,16 @@ def metrics(root: str, log: str = "train.log") -> dict:
                 cpt = {k: float(v) for k, v in re.findall(r"(\w+) ([\d.]+)", m.group(1))}
     current = os.path.basename(log) == "train.log"
     args = proc_args(os.path.join(root, "train.pid")) if current else None
+    if experiment:
+        args = proc_args(os.path.join(root, "ablate.pid"))
+    limit = max_iters_from(args)
+    if experiment or current and not limit:
+        record = os.path.join(os.path.splitext(path)[0] if experiment else os.path.join(root, "out"), "run.json")
+        try:
+            with open(record) as f:
+                limit = json.load(f)["args"]["max_iters"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     out_dir = args[args.index("--out") + 1] if args and "--out" in args else None
     if out_dir and evals and min(evals) > 0:  # resumed: earlier evals are in the run's log.csv
         log_csv = os.path.join(root, out_dir, "log.csv")
@@ -268,7 +289,8 @@ def metrics(root: str, log: str = "train.log") -> dict:
         "config": config,
         "tokens_per_iter": tokens_per_iter,
         "running": args is not None,
-        "max_iters": max_iters_from(args),
+        "max_iters": limit,
+        "experiment": experiment,
         "updated": time.time(),
     }
 

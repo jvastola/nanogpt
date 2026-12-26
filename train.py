@@ -71,7 +71,7 @@ class Batches:
     def __init__(self, data_dir: str, groups: list[str], mix: dict[str, float], block_size: int, batch_size: int,
                  device: str, train_cap: int = 0, doc_aligned: bool = False, eot: int = 0,
                  role_weights: dict | None = None, tok=None, seed: int = 1337, sampling: str = "random",
-                 agent_windows: bool = False):
+                 agent_windows: bool = False, chat_aligned: bool = False, observation_weight: float = 1.0):
         """train_cap: use only the first N tokens of each train stream (simulates a small, many-epoch dataset).
         doc_aligned: training windows start right after an <|endoftext|> (a document start)."""
         def mm(split, g):
@@ -92,6 +92,23 @@ class Batches:
         self.cursors, self.orders, self.order_rng = {}, {}, {}
         self.draws = {g: 0 for g in groups}
         self.agent_windows = agent_windows
+        self.chat_plan = None
+        self.chat_labels = None
+        self.observation_weight = observation_weight
+        if chat_aligned or observation_weight != 1.0:
+            import chat_roles
+            from chat_sampling import ChatPlan
+            from tokenizers import Tokenizer
+
+            if sampling != "shuffle" or doc_aligned or agent_windows or role_weights or "chat" not in groups:
+                raise ValueError("chat sampling needs --sampling shuffle, chat and no other alignment or role overrides")
+            if not 0 <= observation_weight <= 1:
+                raise ValueError("observation weight must be between 0 and 1")
+            tokenizer = tok or Tokenizer.from_file(os.path.join(data_dir, "tokenizer.json"))
+            ids = self.data["train", "chat"]
+            self.chat_labels = chat_roles.classify(ids, tokenizer)
+            if chat_aligned:
+                self.chat_plan = ChatPlan(ids, tokenizer, block_size, seed, self.chat_labels)
         self.starts = {}
         if doc_aligned or agent_windows:
             from tokenizers import Tokenizer
@@ -121,6 +138,8 @@ class Batches:
         sampler = copy.copy(self)
         sampler.rng = {"train": np.random.default_rng(self.seed + 2), "val": np.random.default_rng(self.seed + 1)}
         sampler.sampling = "random"
+        sampler.chat_plan = sampler.chat_labels = None
+        sampler.observation_weight = 1.0
         sampler.draws = self.draws.copy()
         return sampler
 
@@ -149,7 +168,12 @@ class Batches:
         # Build both shifted views from a single contiguous host buffer.
         rows = np.empty((self.batch_size, self.block_size + 1), dtype=np.int64)
         ws = []
-        for row, g in zip(rows, choice):
+        self.last_starts = []
+        observations = split == "train" and self.observation_weight != 1.0
+        if observations:
+            import chat_roles
+            weights = np.ones((self.batch_size, self.block_size), dtype=np.float32)
+        for n, (row, g) in enumerate(zip(rows, choice)):
             d = self.data[(split, g)]
             if split == "train":
                 self.draws[g] += self.block_size
@@ -161,17 +185,48 @@ class Batches:
                     self.cursors[g] = -1
                 self.cursors[g] += 1
                 i = int(self.orders[g][self.cursors[g]]) * self.block_size
+                if g == "chat" and self.chat_plan is not None:
+                    # Keep the control RNG draws so all other streams stay bit-identical.
+                    i = self.chat_plan.at(self.draws[g] // self.block_size - 1)
             elif split == "train" and len(self.starts.get(g, ())):
                 i = int(self.starts[g][self.rng[split].integers(len(self.starts[g]))])
             else:
                 i = int(self.rng[split].integers(0, len(d) - self.block_size))
             row[:] = d[i : i + self.block_size + 1]
+            self.last_starts.append(i)
+            if observations and g == "chat":
+                labels = self.chat_labels[i + 1:i + 1 + self.block_size]
+                weights[n, labels == chat_roles.RESULT] = self.observation_weight
             if split == "train" and self.weights:
                 ws.append(self.weights[g][i + 1 : i + 1 + self.block_size])
         ids = torch.from_numpy(rows).to(self.device)
         self.last_choice = list(choice)  # stream of each row (DoReMi groups the loss by it)
         self.last_w = torch.from_numpy(np.stack(ws)).to(self.device) if ws else None
+        if observations:
+            self.last_weight_sum = float(weights.sum(dtype=np.float64))
+            self.last_w = torch.from_numpy(weights).to(self.device)
         return ids[:, :-1].contiguous(), ids[:, 1:].contiguous()
+
+
+def update_batches(batches, count):
+    """Normalize observation loss over all graded positions in one optimizer step.
+
+    Only buffer inputs and weights, never graphs. The ordinary path stays lazy.
+    """
+    if batches.observation_weight == 1:
+        for _ in range(count):
+            x, y = batches.get("train")
+            yield x, y, batches.last_w, None
+        return
+    rows, total = [], 0.
+    for _ in range(count):
+        x, y = batches.get("train")
+        rows.append((x, y, batches.last_w))
+        total += batches.last_weight_sum
+    if not total:
+        raise ValueError("all targets in the update have zero weight")
+    for x, y, w in rows:
+        yield x, y, w, total
 
 
 @torch.no_grad()
@@ -251,6 +306,9 @@ def parse_args(argv=None, inherited=None):
     ap.add_argument("--sampling", choices=("random", "shuffle"), default="random",
                     help="random windows or shuffled non-overlapping blocks")
     ap.add_argument("--agent-windows", action="store_true", help="sample chat windows around assistant/call targets")
+    ap.add_argument("--chat-aligned", action="store_true", help="prioritize complete exchanges and answer passages")
+    ap.add_argument("--observation-weight", type=float, default=1.0,
+                    help="training loss on tool result bodies, [0, 1]. Keep all observations in context.")
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--min-lr", type=float, default=1e-4)
     ap.add_argument("--warmup", type=int, default=200)
@@ -259,6 +317,7 @@ def parse_args(argv=None, inherited=None):
     ap.add_argument("--eval-iters", type=int, default=20)
     ap.add_argument("--mix", help='stream weights, e.g. "chat=0.7,code=0.3" (default) or "chat=1"')
     ap.add_argument("--strict-mix", action="store_true", help="fail if a requested stream is missing")
+    ap.add_argument("--eval-mix", help="freeze evaluation and clean checkpoint weights across mixture experiments")
     ap.add_argument("--fixed-windows", type=int, default=0, help="also measure fixed BPC windows per stream at evals")
     ap.add_argument("--target-bpc", type=float, help="report seconds to this clean BPC on fixed windows")
     restart = ap.add_mutually_exclusive_group()
@@ -293,6 +352,7 @@ def parse_args(argv=None, inherited=None):
     ap.add_argument("--backout", action="store_true")
     ap.add_argument("--ln-scale", action="store_true")
     ap.add_argument("--embed-norm", action="store_true")
+    ap.add_argument("--input-skip", action="store_true", help="learn an input embedding skip at each block transition")
     ap.add_argument("--z-loss", type=float, default=0.0)
     ap.add_argument("--doremi-ref", help="DoReMi proxy run: reference checkpoint (same data/tokenizer, trained on "
                     "the base --mix). Learns stream weights online from excess loss; writes them to OUT/doremi.json")
@@ -338,6 +398,13 @@ def parse_args(argv=None, inherited=None):
         ap.error("warmup, save interval, fixed windows and chunk size must be nonnegative")
     if args.target_bpc is not None and not args.fixed_windows:
         ap.error("--target-bpc requires --fixed-windows")
+    if args.chat_aligned or args.observation_weight != 1:
+        if args.sampling != "shuffle" or args.role_weights or args.doc_aligned or args.agent_windows:
+            ap.error("use --sampling shuffle without other alignment or role overrides")
+        if not 0 <= args.observation_weight <= 1:
+            ap.error("--observation-weight must lie in [0, 1]")
+        if args.observation_weight != 1 and (args.mtp or args.z_loss or args.doremi_ref or args.head_chunk_size):
+            ap.error("--observation-weight needs standard full-head cross-entropy")
     if args.head_chunk_size and (args.doremi_ref or args.role_weights or args.mtp or args.z_loss):
         ap.error("chunked output requires the standard cross-entropy objective")
     if args.branch_at is not None and not 0 < args.branch_at < args.max_iters:
@@ -388,7 +455,7 @@ def main(argv=None):
             mtp=args.mtp, mtp_weight=args.mtp_weight, qat_bits=args.qat_bits,
             qk_gain=args.qk_gain, mlp_mult=args.mlp_mult, parallel=args.parallel_residual, recur=args.recur,
             embed_bottleneck=args.embed_bottleneck, backout=args.backout, ln_scale=args.ln_scale,
-            embed_norm=args.embed_norm, z_loss=args.z_loss,
+            embed_norm=args.embed_norm, z_loss=args.z_loss, input_skip=args.input_skip,
         )
         model = GPT(cfg)
     model.to(device)
@@ -401,7 +468,10 @@ def main(argv=None):
 
     groups = meta.get("groups") or {"chat": {"train_tokens": meta["train_tokens"], "val_tokens": meta["val_tokens"]}}
     mix = parse_mix(args.mix, groups, strict=args.strict_mix)
-    target_mix = branch["target_mix"] if branch else mix
+    target_mix = branch["target_mix"] if branch else (
+        parse_mix(args.eval_mix, groups, strict=True) if args.eval_mix else mix)
+    if set(target_mix) != set(mix):
+        raise SystemExit("evaluation and training must use the same streams")
     if branch and set(mix) != set(target_mix):
         raise SystemExit("a branch must keep all original streams")
     if branch:
@@ -417,7 +487,8 @@ def main(argv=None):
     batches = Batches(args.data, list(mix), mix, cfg.block_size, args.batch_size, device,
                       train_cap=args.train_cap, doc_aligned=args.doc_aligned, role_weights=role_w,
                       tok=_Tok.from_file(os.path.join(args.data, "tokenizer.json")) if role_w else None,
-                      seed=args.seed, sampling=args.sampling, agent_windows=args.agent_windows)
+                      seed=args.seed, sampling=args.sampling, agent_windows=args.agent_windows,
+                      chat_aligned=args.chat_aligned, observation_weight=args.observation_weight)
     cpt = chars_per_token(args.data, mix)
     print("chars/token per stream: " + ", ".join(f"{g} {c:.2f}" for g, c in cpt.items()))
     tokens_per_iter = args.batch_size * cfg.block_size * args.grad_accum
@@ -523,12 +594,25 @@ def main(argv=None):
         return loss - ce.mean() + (wd * per).sum() / wd.sum()
 
     def forward(x, y):
+        if args.observation_weight != 1:
+            logits, _ = model(x, return_all_logits=True)
+            return None, torch.nn.functional.cross_entropy(
+                logits.flatten(0, 1), y.flatten(), reduction="none").view_as(y)
         if args.head_chunk_size:
             return None, model.loss_only(x, y, head_chunk_size=args.head_chunk_size)
         return model(x, y)
 
     training_forward = torch.compile(forward) if args.compile else forward
     fixed_scores = []
+    best_clean = None
+    clean_path = Path(args.out) / "best-clean.pt"
+    if start_iter and args.fixed_windows and clean_path.exists():
+        previous = torch.load(clean_path, weights_only=True, map_location="cpu", mmap=True)
+        if (previous["data_signature"] != signature or previous["target_mix"] != target_mix or
+                previous["windows"] != args.fixed_windows or previous["config"] != config_dict()):
+            raise SystemExit("fixed evaluation changed, use a fresh output directory")
+        best_clean = previous["score_clean"]
+        del previous
     hit_seconds = None
     eval_seconds = save_seconds = 0.0
     synchronize(device)
@@ -561,6 +645,15 @@ def main(argv=None):
                     hit_seconds = elapsed
                 fixed_scores.append(dict(iter=it, seconds=elapsed, score_clean=clean, metrics=metrics))
                 print(f"[fixed] iter {it}: clean BPC {clean}, elapsed {elapsed:.2f}s")
+                if clean is not None and not math.isfinite(clean):
+                    raise RuntimeError(f"non-finite clean BPC at update {it}")
+                if clean is not None and (best_clean is None or clean < best_clean):
+                    best_clean = clean
+                    # Selection artifact only. Optimizer and restart state belong in latest.pt.
+                    run_state.atomic_save(clean_path, dict(model=model.state_dict(), config=config_dict(),
+                                          tokenizer=tokenizer_json, iter=it, score_clean=clean, metrics=metrics,
+                                          data_signature=signature, target_mix=target_mix, windows=args.fixed_windows))
+                run_state.atomic_save(Path(args.out) / "fixed.json", fixed_scores)
             eval_seconds += time.perf_counter() - eval_start
             per = "".join(f"  {k} {v:.3f}" for k, v in losses.items() if k.startswith("val_"))
             per += "".join(f"  bpc_{g} {losses.get(f'val_{g}', losses['val']) / math.log(2) / cpt[g]:.3f}"
@@ -583,12 +676,12 @@ def main(argv=None):
         if it == args.max_iters:
             break
 
-        for _ in range(args.grad_accum):
-            x_cur, y = batches.get("train")
-            w = batches.last_w
+        for x_cur, y, w, denominator in update_batches(batches, args.grad_accum):
             with autocast(device, args.precision):
                 logits, loss = training_forward(x_cur, y)
-                if doremi is not None:
+                if denominator is not None:
+                    loss = (loss * w).sum() * (args.grad_accum / denominator)
+                elif doremi is not None:
                     loss = doremi_loss(logits, y, loss, batches.last_choice)
                 elif w is not None:
                     ce = torch.nn.functional.cross_entropy(logits.view(-1, logits.size(-1)), y.view(-1), reduction="none")
@@ -620,6 +713,9 @@ def main(argv=None):
                checkpoint_seconds=save_seconds, train_seconds=end - t0 - eval_seconds - save_seconds,
                segment_tokens=(args.max_iters - start_iter) * tokens_per_iter,
                tokens_drawn=batches.draws, best_val=best_val, fixed_scores=fixed_scores, target_seconds=hit_seconds)
+    if batches.chat_plan is not None:
+        run["chat_sampling"] = batches.chat_plan.report(batches.draws["chat"] // cfg.block_size)
+    run["best_clean"] = best_clean
     run_state.atomic_save(Path(args.out) / "run.json", run)
     print(f"done in {(end - t0) / 60:.1f} min, best val loss {best_val:.3f}")
     if doremi is not None:
