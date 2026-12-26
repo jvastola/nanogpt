@@ -99,6 +99,8 @@ def main():
     p.add_argument("--data", type=Path, required=True)
     p.add_argument("--exclude-train", type=Path, action="append", default=[])
     p.add_argument("--windows", type=int, default=2048)
+    p.add_argument("--context", type=int,
+                   help="cap scoring and decoding to a shared length supported by every checkpoint")
     p.add_argument("--count", type=int, default=48)
     p.add_argument("--transfer-count", type=int, default=0,
                    help="also require more transfer successes, in blocks of 24")
@@ -109,6 +111,8 @@ def main():
     p.add_argument("--device", default="cpu")
     p.add_argument("--save", type=Path, required=True)
     args = p.parse_args()
+    if args.context is not None and args.context < 2:
+        p.error("--context must be at least two tokens")
     if not 0 <= args.transfer_count <= 2400 or args.transfer_count % 24:
         p.error("use 0 or a multiple of 24 up to 2400 for --transfer-count")
     if args.windows < 1 or args.count < 12 or args.count % 12:
@@ -125,6 +129,13 @@ def main():
         if Tokenizer.from_str(ckpt["tokenizer"]).to_str() != tok.to_str():
             raise ValueError("different checkpoint tokenizer, compare on retokenized raw text instead")
         cfg = GPTConfig(**ckpt["config"])
+        native_context = cfg.block_size
+        if args.context is not None:
+            if args.context > native_context:
+                raise ValueError(f"requested context {args.context} exceeds {native_context} for {path}")
+            # RoPE tables are non-persistent. Rebuilding their prefix also caps
+            # the KV cache and assistant turns to the same length as the loss audit.
+            cfg = replace(cfg, block_size=args.context)
         if not rows:
             width = cfg.block_size
             batch = common_windows(args.data, args.exclude_train, width, args.windows, tok)
@@ -144,7 +155,8 @@ def main():
                                             batch_size=8, prepared={"chat": batch})
         policy = sequence_eval.greedy_policy(model, tok)
         episodes = sequence_eval.evaluate(policy, "dev", args.count, 1337, 64)
-        row = dict(path=str(path), step=ckpt["iter"], metrics=metrics, episodes=episodes)
+        row = dict(path=str(path), step=ckpt["iter"], native_context=native_context,
+                   params=model.num_params(), metrics=metrics, episodes=episodes)
         if args.transfer_count:
             import transfer_eval
             row["transfer"] = transfer_eval.evaluate(policy, args.transfer_count, args.transfer_seed, 64)

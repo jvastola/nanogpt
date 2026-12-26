@@ -88,3 +88,35 @@ def test_answers_only_keeps_episode_gate_and_matching_windows(monkeypatch, tmp_p
     assert candidate["episodes"] == reference["episodes"]
     assert candidate["comparison"] == reference["comparison"] == {"eligible_for_review": True, "reasons": []}
     assert "fp32_chat" in reference["metrics"] and "fp32_chat" not in candidate["metrics"]
+
+
+def test_shared_context_caps_both_generation_and_scoring_without_growing_models(tmp_path, monkeypatch):
+    model, batch = sample(10)
+    tok = Tokenizer(models.WordLevel({str(i): i for i in range(32)}))
+    tok.save(str(tmp_path / "tokenizer.json"))
+    paths = [tmp_path / f"{width}.pt" for width in (10, 20)]
+    for path, width in zip(paths, (10, 20)):
+        cfg = dict(asdict(model.cfg), block_size=width)
+        torch.save(dict(model=model.state_dict(), config=cfg, tokenizer=tok.to_str(), iter=1), path)
+    monkeypatch.setattr(compare, "common_windows", lambda *args: batch)
+    contexts = []
+    monkeypatch.setattr(compare.sequence_eval, "greedy_policy",
+                        lambda net, _: contexts.append((net.cfg.block_size, len(net.rope_cos))))
+    monkeypatch.setattr(compare.sequence_eval, "evaluate",
+                        lambda *_: dict(cases_sha256="fixed", passed=1, total=48))
+    report = tmp_path / "result.json"
+    argv = ["compare_candidates.py", *map(str, paths), "--data", str(tmp_path), "--save", str(report)]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(ValueError, match="context differs"):
+        compare.main()
+    monkeypatch.setattr(sys, "argv", argv + ["--context", "11"])
+    with pytest.raises(ValueError, match="exceeds"):
+        compare.main()
+    for flags in ([], ["--answers-only"]):
+        contexts.clear()
+        monkeypatch.setattr(sys, "argv", argv + ["--context", "10", *flags])
+        compare.main()
+        result = json.loads(report.read_text())
+        assert result["context"] == 10 and contexts == [(10, 10)] * 2
+        assert [r["native_context"] for r in result["models"]] == [10, 20]
+        assert result["models"][0]["metrics"] == result["models"][1]["metrics"]
