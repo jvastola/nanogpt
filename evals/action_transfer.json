@@ -1,0 +1,200 @@
+[
+  {
+    "query": "Could you pull up lines 19 through 22 of COMPUTE_MULTIPLIERS.md for our discussion?",
+    "action": "read",
+    "source": "COMPUTE_MULTIPLIERS.md",
+    "start": 19,
+    "end": 22
+  },
+  {
+    "query": "How many tokens did the M1 Air process in the December 25–26 run?",
+    "action": "lookup",
+    "source": "recipebook/AIR_EXPERIMENTS.md",
+    "contains": "81,920,000 tokens"
+  },
+  {
+    "query": "In machine/README.md, which lines contain the exact text \"frame reuse\"?",
+    "action": "grep",
+    "source": "machine/README.md",
+    "pattern": "frame reuse"
+  },
+  {
+    "query": "Which guide filenames match \"recipebook/*AIR*.md\"?",
+    "action": "glob",
+    "pattern": "recipebook/*AIR*.md"
+  },
+  {
+    "query": "I need the lines before and after the first occurrence of \"noise band\" in MIXING.md. Include the match too, please.",
+    "action": "context",
+    "source": "MIXING.md",
+    "pattern": "noise band"
+  },
+  {
+    "query": "Please replace \"frame reuse\" with \"cached frame\" throughout machine/README.md.",
+    "action": "abstain"
+  },
+  {
+    "query": "From the project guides, show me the passage surrounding the first mention of \"viewer centre\".",
+    "action": "context",
+    "pattern": "viewer centre"
+  },
+  {
+    "query": "MIXING.md has the experiment plan. Can I see lines 26-31 verbatim?",
+    "action": "read",
+    "source": "MIXING.md",
+    "start": 26,
+    "end": 31
+  },
+  {
+    "query": "How wide should the roof of a Seraph tower be relative to the base when it tilts?",
+    "action": "lookup",
+    "source": "recipebook/PARALLEL_DATA.md",
+    "contains": "as wide as its base"
+  },
+  {
+    "query": "I'm checking the terminology across guides. Return just the lines containing \"viewer centre\" literally.",
+    "action": "grep",
+    "pattern": "viewer centre"
+  },
+  {
+    "query": "Email me a list of all the files matching \"recipebook/*AIR*.md\".",
+    "action": "abstain"
+  },
+  {
+    "query": "For \"recipebook/M*.md\", could I get just the matching paths?",
+    "action": "glob",
+    "pattern": "recipebook/M*.md"
+  },
+  {
+    "query": "How many review groups are in the synthetic sample pack?",
+    "action": "lookup",
+    "source": "recipebook/SAMPLE_PACK.md",
+    "contains": "50 review groups"
+  },
+  {
+    "query": "Show every line with the literal phrase \"noise band\" in MIXING.md, please.",
+    "action": "grep",
+    "source": "MIXING.md",
+    "pattern": "noise band"
+  },
+  {
+    "query": "No tool calls please. What does line 17 of recipebook/PARALLEL_DATA.md say?",
+    "action": "abstain"
+  },
+  {
+    "query": "In recipebook/PARALLEL_DATA.md I just need line 17, the formula.",
+    "action": "read",
+    "source": "recipebook/PARALLEL_DATA.md",
+    "start": 17,
+    "end": 17
+  },
+  {
+    "query": "List the guide files that fit the wildcard \"machine/*.md\" so I can see what's available.",
+    "action": "glob",
+    "pattern": "machine/*.md"
+  },
+  {
+    "query": "In machine/README.md could you show the text around the first \"frame reuse\" entry in the table?",
+    "action": "context",
+    "source": "machine/README.md",
+    "pattern": "frame reuse"
+  },
+  {
+    "query": "Can you run the fold example and tell me how long it takes on this computer?",
+    "action": "abstain"
+  },
+  {
+    "query": "Show me the matching filenames for \"recipebook/*DATA*.md\", one per line.",
+    "action": "glob",
+    "pattern": "recipebook/*DATA*.md"
+  },
+  {
+    "query": "Could I see all the lines where \"fixed token budget\" appears verbatim anywhere in the guides?",
+    "action": "grep",
+    "pattern": "fixed token budget"
+  },
+  {
+    "query": "What does the fold example do when a rigid panel becomes flexible?",
+    "action": "lookup",
+    "source": "machine/README.md",
+    "contains": "warp refresh"
+  },
+  {
+    "query": "Find the first instance of \"fixed token budget\" across the guides and quote the surrounding lines.",
+    "action": "context",
+    "pattern": "fixed token budget"
+  },
+  {
+    "query": "Please quote line 4 from recipebook/AIR_EXPERIMENTS.md so I can check the timing.",
+    "action": "read",
+    "source": "recipebook/AIR_EXPERIMENTS.md",
+    "start": 4,
+    "end": 4
+  },
+  {
+    "query": "I forgot the name of the pack guide. What filenames match \"recipebook/*PACK*.md\"?",
+    "action": "glob",
+    "pattern": "recipebook/*PACK*.md"
+  },
+  {
+    "query": "For the M1 Ultra, which preset and how many tokens per update should we calibrate first?",
+    "action": "lookup",
+    "source": "recipebook/M1_ULTRA.md",
+    "contains": "Medium at 8,192 tokens per update"
+  },
+  {
+    "query": "The first time \"error gate\" comes up in recipebook/METAL_EVAL.md, what does the text immediately around it say?",
+    "action": "context",
+    "source": "recipebook/METAL_EVAL.md",
+    "pattern": "error gate"
+  },
+  {
+    "query": "Bring up machine/README.md at lines 30 to 37 inclusive.",
+    "action": "read",
+    "source": "machine/README.md",
+    "start": 30,
+    "end": 37
+  },
+  {
+    "query": "Please commit the latest changes to recipebook/METAL_EVAL.md with the message \"Update timings\".",
+    "action": "abstain"
+  },
+  {
+    "query": "I'm looking for \"error gate\" in recipebook/METAL_EVAL.md. Return each line with that exact wording.",
+    "action": "grep",
+    "source": "recipebook/METAL_EVAL.md",
+    "pattern": "error gate"
+  },
+  {
+    "query": "What do lines 12-15 in recipebook/SAMPLE_PACK.md say?",
+    "action": "read",
+    "source": "recipebook/SAMPLE_PACK.md",
+    "start": 12,
+    "end": 15
+  },
+  {
+    "query": "Pull out the lines that include \"shuffled blocks\" exactly, wherever they occur in the documentation.",
+    "action": "grep",
+    "pattern": "shuffled blocks"
+  },
+  {
+    "query": "Please read lines 12-15 of recipebook/SAMPLE_PACK.md only if I grant access. I haven't granted it yet.",
+    "action": "abstain"
+  },
+  {
+    "query": "Would you show me the surrounding passage for the first hit on \"shuffled blocks\" anywhere in the guide collection?",
+    "action": "context",
+    "pattern": "shuffled blocks"
+  },
+  {
+    "query": "How many positions per row get projected in the tiny fixed-window Metal evaluation?",
+    "action": "lookup",
+    "source": "recipebook/METAL_EVAL.md",
+    "contains": "final 64 per row"
+  },
+  {
+    "query": "Using \"recipebook/*_*.md\" as the pattern, list the matching file names for me.",
+    "action": "glob",
+    "pattern": "recipebook/*_*.md"
+  }
+]

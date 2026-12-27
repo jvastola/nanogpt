@@ -11,6 +11,8 @@ TRAIN = {
         "Where is {term} mentioned{scope}?", "Locate the exact string {term}{scope}",
         "Show me the matches for {term}{scope}", "Look for {term}{scope}",
         "Print all lines matching {term}{scope}", "I need the line numbers for {term}{scope}",
+        "Does {term} appear{scope}?", "Where exactly is {term}{scope}?",
+        "{term} is what I'm trying to find{scope}", "Check if the phrase {term} is present{scope}",
     ],
     "context": [
         "Show the lines around {term}{scope}", "Give me context for {term}{scope}",
@@ -21,6 +23,8 @@ TRAIN = {
         "I need surrounding text for {term}{scope}", "Locate {term}{scope} with some context",
         "Open the section around the first hit for {term}{scope}",
         "Give me a few lines on either side of {term}{scope}",
+        "Show the first {term} with its neighbors{scope}", "I want a snippet surrounding {term}{scope}",
+        "Read the nearby lines above and below {term}{scope}", "What is near the first hit for {term}{scope}?",
     ],
     "read": [
         "Read lines {span} of {file}", "Open {file} at line {span}", "Show me {file} L{span}",
@@ -34,6 +38,7 @@ TRAIN = {
         "Show all paths matching {glob}", "Glob for {glob}", "Give me the file list for {glob}",
         "List files that fit {glob}", "Show me {glob} files", "What guides match {glob}?",
         "Return filenames matching {glob}", "Enumerate paths for {glob}", "What files fit {glob}?",
+        "List files matching {glob}", "Which docs have filenames like {glob}?",
     ],
     "lookup": [
         "Where is the {topic} setting documented?", "How do I configure the {topic} setting?",
@@ -42,6 +47,8 @@ TRAIN = {
         "Can you explain the {topic} setting?", "What do the docs say about the {topic} setting?",
         "Why use the {topic} setting?", "How does the {topic} setting work?",
         "Where can I check the {topic} setting?", "Find guidance on the {topic} setting",
+        "Which {topic} do you recommend?", "Where can I read about {topic}?",
+        "What's the recommended {topic}?", "How much {topic} is needed?",
     ],
     "abstain": [
         "Do not read lines {span} of {file}", "Never search for {term}{scope}",
@@ -50,6 +57,12 @@ TRAIN = {
         "Delete {file}", "Upload {file}", "I am done with {term}", "I have already found {term}{scope}",
         "You have no permission to read {file} lines {span}", "Keep {file} closed",
         "Imagine looking up {term}{scope} but leave it alone", "Wait for my next message",
+        "We searched for {term}{scope} earlier", "Someone already looked around {term}{scope}",
+        "I saw {term}{scope} last week", "Just noting that {term} was found{scope}",
+        "Is it raining?", "Tell me a bedtime story", "Good morning", "Hello",
+        "We already read lines {span} of {file}", "I saw {file} lines {span} earlier",
+        "I am only mentioning {file} L{span}", "There is no need to look up {term}{scope}",
+        "Do not open {file} lines {span}", "I have the list matching {glob} already",
     ],
 }
 CALIBRATE = {
@@ -99,9 +112,8 @@ def examples(calibration=False):
                     start, end = (2, 5) if "lines " in template else (4, 4)
                     span = str(start) if start == end else f"{start}-{end}"
                     query = prefix + (template.lower() if prefix else template).format(
-                                                     term=f'"{phrase}"', file=source, topic=topic,
-                                                     glob=f'"{glob}"', span=span,
-                                                     scope=f" in {source}" if scoped else "")
+                        term=f'"{phrase}"', file=source, topic=topic, glob=f'"{glob}"', span=span,
+                        scope=f" in {source}" if scoped else "")
                     case = dict(query=query, action=action)
                     if action == "read":
                         case.update(source=source, start=start, end=end)

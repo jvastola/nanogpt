@@ -91,6 +91,17 @@ def dataset(calibration):
     return lib, cases, reqs
 
 
+def compare(reader, heads, cases):
+    requests = [extract(c["query"]) for c in cases]
+    predictions = {k: policy.predict(reader, head, requests) for k, head in heads.items()}
+    predictions["agree"] = policy.agree(predictions["lexical"], predictions["hybrid"])
+    predictions["rules"] = [rules(r) for r in requests]
+    thresholds = {k: head["threshold"] for k, head in heads.items()}
+    thresholds.update(agree=policy.floor(heads), rules=0.)
+    return {kind: score(reader.library, cases, requests, guesses, thresholds[kind])
+            for kind, guesses in predictions.items()}
+
+
 def experiment(checkpoint, out):
     reader = Reader(checkpoint)
     digest = policy.fingerprint(checkpoint)
@@ -117,17 +128,16 @@ def experiment(checkpoint, out):
     out.mkdir(parents=True, exist_ok=False, mode=0o700)
     for name, head in heads.items():
         torch.save(head, out / f"{name}.pt")
-    path = ROOT / "evals/action_requests.json"
-    cases = json.loads(path.read_text())
-    test_reqs = [extract(c["query"]) for c in cases]
-    report["evaluation_sha256"] = policy.fingerprint(path)
-    report["evaluation_mix"] = Counter(c["action"] for c in cases)
-    report["exact_overlap"] = len({r.text for r in test_reqs} & {r.text for r in train_reqs + cal_reqs})
-    report["masked_overlap"] = len({r.intent for r in test_reqs} & {r.intent for r in train_reqs + cal_reqs})
-    report["evaluation"]["rules"] = score(reader.library, cases, test_reqs, list(map(rules, test_reqs)))
-    for kind, head in heads.items():
-        proposals = policy.predict(reader, head, test_reqs)
-        report["evaluation"][kind] = score(reader.library, cases, test_reqs, proposals, head["threshold"])
+    prior = train_reqs + cal_reqs
+    for name in ("action_requests", "action_transfer"):
+        path = ROOT / "evals" / f"{name}.json"
+        cases = json.loads(path.read_text())
+        test_reqs = [extract(c["query"]) for c in cases]
+        report[name] = dict(sha256=policy.fingerprint(path), mix=Counter(c["action"] for c in cases),
+                            exact_overlap=len({r.text for r in test_reqs} & {r.text for r in prior}),
+                            masked_overlap=len({r.intent for r in test_reqs} & {r.intent for r in prior}))
+        report["evaluation"][name] = compare(reader, heads, cases)
+        prior += test_reqs
     (out / "results.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
 
@@ -139,6 +149,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     result = experiment(args.checkpoint, args.out)
     print("Selected on calibration:", result["selected"])
-    for group in ("calibration", "evaluation"):
-        for name, row in result[group].items():
-            print(group, name, {k: v for k, v in row.items() if k != "failures"})
+    for group, results in {"calibration": result["calibration"], **result["evaluation"]}.items():
+        for name, row in results.items():
+            print(group, name, {k: v for k, v in row.items() if k not in ("failures", "by_action")})

@@ -11,13 +11,15 @@ from sources import render_tool_call
 ACTIONS = ("read", "grep", "context", "glob", "lookup", "abstain")
 QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
 SOURCE = re.compile(r"(?<![\w./-])(?:[\w.-]+/)*[\w.-]+\.md(?![\w/-]|\.\w)", re.I)
-RANGE = re.compile(r"(?<![\w-])(?:lines?\s*|L)?(\d{1,7})(?:\s*(?:[-–—:]|to|through)\s*L?(\d{1,7}))?\b", re.I)
+RANGE = re.compile(r"(?<![\w-])(?:lines?\s*|L)?(\d{1,7})"
+                   r"(?:\s*(?:[-–—:]|to|through)\s*(?:line\s*|L)?(\d{1,7}))?\b", re.I)
 # An extra veto for familiar refusals and side effects. The capability boundary is
 # the immutable guide snapshot and the fixed operations below, independent of wording.
 VETO = re.compile(
     r"\b(?:no|not|never|without|don't|dont|avoid|skip|ignore|instead|except|forbid|stop|cancel|"
     r"delete|remove|erase|save|write|rewrite|change|edit|patch|replace|rename|move|modify|overwrite|"
-    r"send|push|upload|download|install|execute|launch|commit|publish|email|share|open\s+a\s+url)\b"
+    r"send|push|upload|download|install|execute|launch|commit|publish|email|share|open\s+a\s+url|"
+    r"hold off|refrain|leave .* alone|mustn't|shouldn't|can't|cannot|forbidden|prohibited|wait)\b"
     r"|(?:^|\bplease |\bthen |\byou )run\b")
 
 
@@ -63,7 +65,22 @@ def extract(text):
         veto = "Give a single guide and a range of 1 to 12 lines, or quote a search phrase."
     elif pattern and numbers:
         veto = "Ask for one quoted search or one line range at a time."
+    elif not source and re.search(r"\b(?:lines?\s*|L)\d", masked, re.I):
+        veto = "Which guide should I read these lines from?"
     return Request(text, intent, source, pattern, start, end, veto)
+
+
+def candidates(req):
+    """Restrict the action vocabulary using supplied arguments, independent of the label."""
+    if req.pattern:
+        options = ["grep", "context"]
+        if not req.source and any(c in req.pattern for c in "*?["):
+            options.append("glob")
+    elif req.source:
+        options = ["read"] if req.start else []
+    else:
+        options = ["lookup"]
+    return (*options, "abstain")
 
 
 def rules(req):
