@@ -19,6 +19,10 @@ Measure transfer on Small before spending an Ultra run on the mix.
 
 ## Where the next hour of work goes
 
+Try the [local project reader](PROJECT_READER.md) for the first evidence
+workflow. Run the same-width 256 to 512 continuation before changing
+parameter count if the goal is to isolate the effect of longer history.
+
 | Priority | Reason | Next controlled change | How to decide |
 |---|---|---|---|
 | 1. Preserve correct behavior | On the 96-case transfer suite, the prior specialist passed 74. Uniform continuation averaged 71 and adaptive averaged 67. Both adaptive runs lost all eight missing-file answers. | Pair the same observation with no backup, a permitted backup and a forbidden backup. Add reviewed ordinary replies to replay. Start on Small. | Recover missing-file performance while gaining on backup decisions. Check both chat losses and the unchanged [development gates](CURRICULUM.md). |

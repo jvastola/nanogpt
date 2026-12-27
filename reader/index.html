@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nanochat · Project reader</title>
+  <link rel="stylesheet" href="/reader.css">
+  <script defer src="/reader.js"></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <div class="brand"><svg width="29" height="29" viewBox="0 0 32 32" aria-hidden="true">
+        <path fill="currentColor" d="M2 3l13 5v21L2 24zM30 3L17 8v21l13-5z"/>
+        <path d="M6 10l5 2m-5 3l5 2m10-5l5-2m-5 7l5-2" fill="none" stroke="white" stroke-width="1.6"/>
+      </svg>Nanochat</div>
+      <span id="status">Connecting locally…</span>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <div>
+        <h1>Project reader</h1>
+        <p>Find the passage behind a decision. Inspect what the model can see.</p>
+      </div>
+      <div class="tabs" role="group" aria-label="Search material">
+        <button id="guide" aria-pressed="true">Project guides</button>
+        <button id="paste" aria-pressed="false">Paste text</button>
+      </div>
+    </div>
+    <form id="query">
+      <div id="pasteBox" hidden>
+        <label for="document">Document <span id="size"></span></label>
+        <textarea rows="5" id="document" maxlength="160000" placeholder="Paste a long note, spec or log. This replaces the guide for this search."></textarea>
+        <small>Processed on this Mac. Switching to project guides clears this text.</small>
+      </div>
+      <div class="search">
+        <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none">
+          <circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/>
+        </svg>
+        <input id="question" type="text" autocomplete="off" required maxlength="1600" aria-label="Question"
+               placeholder="Ask a question about the project…">
+        <button class="primary" id="find" disabled>Find sources <span aria-hidden="true">↗</span></button>
+      </div>
+      <div class="under" id="guideOptions">
+        <select id="source" aria-label="Guide to search"></select>
+        <span>Try</span>
+        <button type="button" class="example" data-question="When does a stored tower transform expire in the Seraph fold?">Seraph geometry</button>
+        <button type="button" class="example" data-question="How much pilot disk space should I budget for studio-wide?">Studio disk budget</button>
+        <button type="button" class="example" data-question="Which seeds should I use to confirm the AdamW and Muon sweep winners?">Optimizer sweep</button>
+      </div>
+    </form>
+    <div id="notice" role="alert" hidden></div>
+    <div class="layout">
+      <section class="results">
+        <div class="row">
+          <h2 id="heading">Source matches</h2>
+          <button class="link" id="copy" hidden>Copy citations</button>
+        </div>
+        <div id="matches" aria-live="polite"></div>
+      </section>
+      <aside>
+        <div class="panel">
+          <div class="row"><h2>Context window</h2><span class="mono" id="window"></span></div>
+          <div id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <dl>
+            <div><dt>Source text</dt><dd id="evidence">—</dd></div>
+            <div><dt>Question &amp; format</dt><dd id="overhead">—</dd></div>
+            <div><dt><label for="reserve">Reply budget</label></dt><dd><select id="reserve" aria-label="Reserved reply tokens"></select></dd></div>
+            <div><dt>Unused</dt><dd id="unused">—</dd></div>
+          </dl>
+          <details id="context" hidden><summary>Inspect exact prompt</summary><pre id="prompt"></pre></details>
+          <button id="draft" disabled>Test an experimental draft</button>
+          <p class="hint">Drafts often fail citation checks. Use the source excerpts for decisions.</p>
+          <p class="hint" id="model"></p>
+          <div id="proposal" hidden>
+            <h3 id="review">Unverified draft</h3>
+            <p id="generated"></p>
+            <small id="draftStats"></small>
+            <blockquote id="fallback" hidden></blockquote>
+          </div>
+        </div>
+        <p class="hint muted" id="meta"></p>
+      </aside>
+    </div>
+  </main>
+  <template id="card">
+    <article>
+      <div class="cite"><span class="id"></span><span class="path"></span><span class="inclusion"></span></div>
+      <h3></h3>
+      <p></p>
+    </article>
+  </template>
+</body>
+</html>

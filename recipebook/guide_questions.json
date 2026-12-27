@@ -1,0 +1,77 @@
+[
+  {
+    "question": "How much pilot disk space should I budget for studio-wide?",
+    "source": "recipebook/M1_ULTRA.md",
+    "contains": "4.4 GiB"
+  },
+  {
+    "question": "How many updates does each calibration worker run on the M1 Ultra and which ones are skipped for timing?",
+    "source": "recipebook/M1_ULTRA.md",
+    "contains": "12 updates, excluding the first three"
+  },
+  {
+    "question": "If shared memory gets tight on the Ultra, which batch setting should I reduce first?",
+    "source": "recipebook/M1_ULTRA.md",
+    "contains": "Reduce microbatch before reducing the effective batch"
+  },
+  {
+    "question": "Which seeds should I use to confirm the AdamW and Muon sweep winners?",
+    "source": "recipebook/TRAINING_CYCLE.md",
+    "contains": "1339, 1340, 1341"
+  },
+  {
+    "question": "Can I switch my existing checkpoint to the balanced 16K tokenizer without training again?",
+    "source": "recipebook/AIR_EXPERIMENTS.md",
+    "contains": "Retain deployed IDs for current checkpoints"
+  },
+  {
+    "question": "synthetic pack longest training row",
+    "source": "recipebook/SAMPLE_PACK.md",
+    "contains": "139 tokens"
+  },
+  {
+    "question": "What happened to missing-file recovery in both adaptive runs?",
+    "source": "recipebook/CURRICULUM.md",
+    "contains": "lost the earlier missing-file skill"
+  },
+  {
+    "question": "How often can the agent read the named file in a lookup task?",
+    "source": "recipebook/AGENT_PILOT.md",
+    "contains": "Read the named file exactly once"
+  },
+  {
+    "question": "When does a stored tower transform expire in the Seraph fold?",
+    "source": "recipebook/PARALLEL_DATA.md",
+    "contains": "anchor, viewer centre"
+  },
+  {
+    "question": "remote Mac SSH over cable instead of Wi-Fi",
+    "source": "README.md",
+    "contains": "remote's bridge address"
+  },
+  {
+    "question": "What does the importer do with encrypted Gemini files in my archive?",
+    "source": "README.md",
+    "contains": "skips encrypted Gemini files"
+  },
+  {
+    "question": "Which benchmark option limits validation windows independently of the training batch?",
+    "source": "recipebook/BENCHMARKS.md",
+    "contains": "--eval-batch-size 8"
+  },
+  {
+    "question": "How many kilowatt-hours did the M1 Ultra consume during the Medium pilot?",
+    "source": null,
+    "contains": null
+  },
+  {
+    "question": "What measured tokens per second did the Studio preset reach on an RTX 5090?",
+    "source": null,
+    "contains": null
+  },
+  {
+    "question": "Kubernetes deployment YAML for the training dashboard",
+    "source": null,
+    "contains": null
+  }
+]

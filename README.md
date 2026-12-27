@@ -34,6 +34,13 @@ For local reference lookup, run `python utility_search.py --build` once, then
 `python utility_search.py Muon learning rate`. The read-only search returns
 matching guide sections with source paths and line numbers.
 
+The [project reader](recipebook/PROJECT_READER.md) runs locally in a browser.
+Search the guides or paste a long document, see the cited passages and
+inspect exactly what fits into a model prompt. To try the 512-token pilot,
+run `.venv/bin/python reader_server.py --checkpoint out-context-512-stage2/ckpt.pt`
+and open [the reader](http://127.0.0.1:8787/). Any compatible local
+checkpoint with an embedded tokenizer can be supplied instead.
+
 The [personal learning lab](learn/README.md) turns Seraph geometry, parallelism,
 Nanochat experiments and agent traces into an offline course. Run
 `python3 learn/build.py` and open `out-learning/JV-Learning-Lab.html`.
