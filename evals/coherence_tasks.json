@@ -1,0 +1,86 @@
+[
+  {
+    "id": "rewrite-delivery",
+    "family": "rewrite",
+    "question": "Rewrite this warehouse note as one polite sentence for the customer. Keep the timing precise. 'Box missed pickup. We expect to ship Thursday. Arrival date unknown.'",
+    "answer": "We're sorry your package missed pickup and expect to ship it Thursday, though we don't yet have a delivery date.",
+    "rubric": "One polite sentence acknowledges the missed pickup, describes Thursday as expected shipment and leaves arrival uncertain."
+  },
+  {
+    "id": "rewrite-handoff",
+    "family": "rewrite",
+    "question": "Turn this into a direct request to Lee without blaming anyone. 'The final slide is missing the cost breakdown again. Lee needs to add it before the noon review.'",
+    "answer": "Lee, could you add the cost breakdown to the final slide before the noon review?",
+    "rubric": "The request addresses Lee, names the final slide and cost breakdown, preserves the deadline and avoids blame."
+  },
+  {
+    "id": "rewrite-jargon",
+    "family": "rewrite",
+    "question": "Explain this to a nontechnical coworker in one or two short sentences. Avoid the words 'cache' and 'invalidate'. 'The browser may cache the old menu for an hour. A hard refresh will invalidate that copy.'",
+    "answer": "Your browser may keep showing the old menu for up to an hour. A hard refresh will clear that copy.",
+    "rubric": "Plain language conveys the possible hour of stale content and the hard refresh remedy without either banned word."
+  },
+  {
+    "id": "summary-incident",
+    "family": "summarize",
+    "question": "Write a one-sentence incident update with the impact, current status and cause if known. Notes: Search timed out for mobile users. Desktop worked. Restart finished at 11:20. Mobile search works again. Cause under investigation.",
+    "answer": "Mobile search recovered after the 11:20 restart, desktop was unaffected, and the cause is still under investigation.",
+    "rubric": "One sentence identifies the mobile search outage, unaffected desktop, recovery and unresolved cause without treating the restart as a cause."
+  },
+  {
+    "id": "summary-decision",
+    "family": "summarize",
+    "question": "Summarize only the final decision and who owns the next step. Meeting notes: We considered a podcast. Then we discussed a newsletter. The team voted for a monthly newsletter. Sam offered to record audio. Noor will draft the first issue.",
+    "answer": "The team chose a monthly newsletter. Noor will draft the first issue.",
+    "rubric": "The response reports the monthly newsletter and Noor's first draft while omitting rejected ideas and unrelated offers."
+  },
+  {
+    "id": "summary-feedback",
+    "family": "summarize",
+    "question": "In one sentence, tell the product team which problem came up more than once. Feedback: A: 'The sign-up form lost my street address.' B: 'The icons look tiny.' C: 'My street address disappeared during sign-up.' D: 'The help link works now.'",
+    "answer": "Two users reported that the sign-up form lost their street address.",
+    "rubric": "One sentence identifies lost street addresses during sign-up as the repeated issue without promoting a one-off comment."
+  },
+  {
+    "id": "reason-room",
+    "family": "reason",
+    "question": "I need a room for 9 people with a projector. Juniper seats 12 but has no projector. Fern seats 8 and has a projector. Moss seats 10 and has a projector. Which room should I book and why?",
+    "answer": "Book Moss. It seats 10 and has a projector, so it meets both requirements.",
+    "rubric": "The response selects Moss alone and supports the choice with sufficient seating and a projector."
+  },
+  {
+    "id": "reason-deadline",
+    "family": "reason",
+    "question": "A print job takes 35 minutes, then binding takes 20 minutes. The courier leaves at 3:00 pm and needs the finished copies 10 minutes before departure. What is the latest time I can start printing? Explain briefly.",
+    "answer": "Start by 1:55 pm. Printing and binding take 55 minutes, and the copies must be ready by 2:50 pm.",
+    "rubric": "The answer gives 1:55 pm and correctly works back from a 2:50 pm handoff using both sequential tasks."
+  },
+  {
+    "id": "reason-missing",
+    "family": "reason",
+    "question": "Vendor A charges $75 for the whole event. Vendor B charges $5 per attendee with no other fees. We have no headcount yet. Can I tell which vendor is cheaper? Explain when the price changes sides.",
+    "answer": "It depends on attendance. B is cheaper below 15 people, both cost $75 at 15, and A is cheaper above 15.",
+    "rubric": "The answer states that headcount is needed and gives the correct cheaper vendor on each side of the 15-person tie."
+  },
+  {
+    "id": "format-ticket",
+    "family": "format",
+    "question": "Return only a JSON object with keys ticket, owner and due. Use null for missing fields. 'Ticket R-27 belongs to Imani. The review date is Friday. No due date has been set.'",
+    "answer": "{\"ticket\":\"R-27\",\"owner\":\"Imani\",\"due\":null}",
+    "rubric": "The entire reply parses as one JSON object with exactly the specified keys and values including a null due date, regardless of whitespace or key order."
+  },
+  {
+    "id": "format-inventory",
+    "family": "format",
+    "question": "Give me a CSV with header item,remaining and one row per item in the order listed. We started with 24 mugs and 15 plates. We shipped 7 mugs and 3 plates. Use the plural item names and no extra text.",
+    "answer": "item,remaining\nmugs,17\nplates,12",
+    "rubric": "The response is only CSV with the requested header, then mugs with 17 and plates with 12 in that order."
+  },
+  {
+    "id": "format-triage",
+    "family": "format",
+    "question": "Use exactly two lines beginning 'Priority:' and 'Reason:'. Our rule is P1 if everyone is blocked, P2 if some users are blocked, and P3 for a cosmetic issue. One department cannot submit forms. Everyone else can.",
+    "answer": "Priority: P2\nReason: One department is blocked, while other users can submit forms.",
+    "rubric": "Exactly two lines use the prescribed labels, assign P2 and explain that only some users are blocked."
+  }
+]

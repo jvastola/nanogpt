@@ -27,9 +27,15 @@ Control-C. The server is intended for local use on a trusted Mac.
    uses the checkpoint tokenizer. Complete passages are considered in rank
    order. A skipped passage may leave room for a shorter one. Questions
    too large to fit produce an error.
-4. **Copy citations** copies all displayed passages. **Test an experimental draft**
-   is experimental. An empty, repetitive, cut-off, uncited or numerically
-   unsupported draft is withheld. A passing draft can still be wrong.
+4. Use **Copy excerpt** on a source card or **Copy matching row** for a
+   highlighted table row. **Copy citations** copies every displayed passage.
+   Check the file and line number before relying on a value. When several
+   sources disagree, filter to one guide or paste a specific revision.
+5. **Experimental text draft** is an optional diagnostic. The reader stops
+   on tool requests and never executes them. It withholds empty, repetitive,
+   cut-off, uncited or numerically unsupported drafts. A passing draft can
+   still be wrong. The [task evaluation](../evals/UTILITY_REPORT.md) covers
+   writing, source lookup and simulated actions.
 
 The reader uses the Markdown selection and local-path masking in
 `utility_search.py`. It loads a snapshot of the current guide files at

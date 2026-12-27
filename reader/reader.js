@@ -67,7 +67,7 @@ function cite(hit) {
 }
 
 // Keep Markdown inert. Parse only complete, rectangular tables with a divider.
-function showPassage(node, text) {
+function showPassage(node, text, focus) {
   const lines = text.split("\n");
   const rows = lines.map(line => line.trim().slice(1, -1).split("|").map(cell => cell.trim()));
   if (lines.length >= 3 && lines.every(line => /^\|.*\|$/.test(line.trim())) &&
@@ -78,6 +78,7 @@ function showPassage(node, text) {
     rows.forEach((row, i) => {
       if (i === 1) return;
       const tr = table.insertRow();
+      if (i === focus) tr.classList.add("focus");
       for (const cell of row) {
         const td = document.createElement(i === 0 ? "th" : "td");
         td.textContent = cell.replace(/^\*\*(.+)\*\*$/, "$1").replace(/^`(.+)`$/, "$1");
@@ -96,6 +97,25 @@ function showPassage(node, text) {
       mark.textContent = piece;
       node.append(mark);
     } else node.append(piece);
+  }
+}
+
+function selection(hit) {
+  if (Number.isInteger(hit.focus)) {
+    const lines = hit.text.split("\n");
+    const row = lines[hit.focus];
+    const header = lines[1]?.match(/^\|\s*:?-+/) ? lines.slice(0, 2).join("\n") + "\n" : "";
+    return {text: header + row, label: hit.source + " · L" + (hit.line + hit.focus)};
+  }
+  return {text: hit.excerpt, label: cite(hit)};
+}
+
+async function copyText(button, text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = "Copied";
+  } catch {
+    message("Clipboard access is unavailable. Select and copy the passage directly.");
   }
 }
 
@@ -136,19 +156,24 @@ function render(result) {
         full.append(label, original);
         body.after(full);
       }
-    } else showPassage(body, hit.text);
+    } else showPassage(body, hit.text, hit.focus);
+    const chosen = selection(hit);
+    const copy = item.querySelector(".snippet");
+    if (Number.isInteger(hit.focus)) copy.textContent = "Copy matching row";
+    copy.onclick = () => copyText(copy, chosen.label + "\n" + chosen.text);
     el("matches").append(item);
   }
   if (result.draft) {
     el("proposal").hidden = false;
     const best = result.matches.find(r => r.included);
+    const chosen = selection(best);
     el("review").textContent = result.draft.warning ? "Draft withheld" : "Unverified draft";
     el("generated").textContent = result.draft.warning || result.draft.text;
     el("draftStats").textContent = result.draft.warning ?
-      "Source [" + best.number + "] · " + cite(best) : fmt(result.draft.tokens) +
+      "Source [" + best.number + "] · " + chosen.label : fmt(result.draft.tokens) +
       " tokens · Check every claim against the sources.";
     el("fallback").hidden = !result.draft.warning;
-    el("fallback").textContent = result.draft.warning ? best.text : "";
+    el("fallback").textContent = result.draft.warning ? chosen.text : "";
   }
 }
 
@@ -208,12 +233,7 @@ document.querySelectorAll(".example").forEach(button => button.onclick = () => {
 });
 el("copy").onclick = async () => {
   const lines = last.matches.map(hit => "[" + hit.number + "] " + cite(hit) + "\n" + hit.text);
-  try {
-    await navigator.clipboard.writeText(lines.join("\n\n"));
-    el("copy").textContent = "Copied";
-  } catch {
-    message("Clipboard access is unavailable. Select and copy the passage directly.");
-  }
+  await copyText(el("copy"), lines.join("\n\n"));
 };
 
 async function start() {

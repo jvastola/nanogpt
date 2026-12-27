@@ -92,6 +92,28 @@ def test_citation_and_number_gate(library, tok):
         assert draft_warning(dict(text=text, capped=False), matches)
     assert draft_warning(dict(text="Limit 713 [1].", capped=True), matches)
     assert not draft_warning(dict(text="Limit 713 [1].", capped=False), matches)
+    assert "no command ran" in draft_warning(dict(stop="tool_call", text="", capped=False), matches)
+    assert "reasoning block" in draft_warning(dict(stop="think", text="", capped=False), matches)
+    assert draft_warning(dict(stop="tool_call", text="Limit 713 [1].", capped=False), matches)
+
+
+def test_which_value_prefers_table_and_marks_the_matching_row(tok):
+    commands = "```sh\nrun calibrate amber\nrun calibrate coral\nrun calibrate verify\n```"
+    table = "| Phase | Setting |\n|---|---|\n| Amber | 1 |\n| Coral | 2 |\n| Verify | Trials use seeds 47 and 48. |"
+    lib = Library([("runs.md", 1, "Plan", commands), ("runs.md", 8, "Plan", table)])
+    result = lookup(lib, tok, 512, question="Which seeds verify the amber and coral runs?")
+    first = result["matches"][0]
+    assert first["focus"] == 4
+    assert first["text"].splitlines()[first["focus"]].startswith("| Verify")
+    assert first["line"] + first["focus"] == 12
+    assert result["matches"][1]["focus"] is None
+
+
+def test_ambiguous_rows_do_not_get_a_false_highlight(tok):
+    table = "|Name|Value|\n|---|---|\n|East|queue size 21|\n|West|queue size 31|"
+    lib = Library([("runs.md", 1, "Plan", table)])
+    result = lookup(lib, tok, 512, question="Which queue size?")
+    assert result["matches"][0]["focus"] is None
 
 
 @pytest.fixture

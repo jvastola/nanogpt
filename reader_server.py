@@ -11,7 +11,7 @@ import torch
 from tokenizers import Tokenizer
 
 from model import GPT, GPTConfig, KVCache
-from prepare import SPECIAL_TOKENS, RESERVED_TOKENS
+from prepare import END, EOT, THINK, TOOL_CALL, SPECIAL_TOKENS, RESERVED_TOKENS
 from project_reader import Library, ROOT, PASTE_LIMIT, lookup, evaluate, draft_warning
 
 
@@ -30,28 +30,35 @@ class Reader:
         self.library = Library.guide()
         self.lock = threading.Lock()
         self.stop_ids = {self.tok.token_to_id(t) for t in SPECIAL_TOKENS + RESERVED_TOKENS}
+        self.nontext_ids = sorted(self.stop_ids - {None, self.tok.token_to_id(END), self.tok.token_to_id(EOT)})
         self.info = dict(sources=sorted(self.library.sources), passages=len(self.library.rows),
                          context=self.capacity, checkpoint=Path(checkpoint).parent.name,
                          iteration=ckpt.get("iter"), parameters=self.model.num_params(),
                          paste_limit=PASTE_LIMIT, device=device)
 
     @torch.inference_mode()
-    def draft(self, prompt, budget):
+    def draft(self, prompt, budget, *, text_only=False):
         x = torch.tensor([self.tok.encode(prompt).ids], device=self.device)
         if x.size(1) + budget > self.capacity:
             raise ValueError("Prompt and reply exceed the model window")
         cache = KVCache(self.capacity)
         ids = []
+        stop = "limit"
         for _ in range(budget):
             logits = self.model.decode_logits(x, cache)[:, -1, :]
             if not torch.isfinite(logits).all():
                 raise ValueError("The checkpoint produced invalid logits")
+            if text_only:
+                # Offline diagnostic. Keep both legal stops and the same prompt and budget.
+                logits[:, self.nontext_ids] = -torch.inf
             x = logits.argmax(-1, keepdim=True)
             token = x.item()
             if token in self.stop_ids:
+                stop = {TOOL_CALL: "tool_call", THINK: "think", END: "end", EOT: "eot"}.get(
+                    self.tok.id_to_token(token), "control")
                 break
             ids.append(token)
-        return dict(text=self.tok.decode(ids).strip(), tokens=len(ids), capped=len(ids) == budget)
+        return dict(text=self.tok.decode(ids).strip(), tokens=len(ids), capped=len(ids) == budget, stop=stop)
 
     def query(self, payload, *, generate=False):
         fields = {"question", "source", "document", "reserve"}

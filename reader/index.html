@@ -21,7 +21,7 @@
     <div class="intro">
       <div>
         <h1>Project reader</h1>
-        <p>Find the passage behind a decision. Inspect what the model can see.</p>
+        <p>Ask about one decision, check the source and copy the relevant lines.</p>
       </div>
       <div class="tabs" role="group" aria-label="Search material">
         <button id="guide" aria-pressed="true">Project guides</button>
@@ -70,14 +70,18 @@
             <div><dt>Unused</dt><dd id="unused">—</dd></div>
           </dl>
           <details id="context" hidden><summary>Inspect exact prompt</summary><pre id="prompt"></pre></details>
-          <button id="draft" disabled>Test an experimental draft</button>
-          <p class="hint">Drafts often fail citation checks. Use the source excerpts for decisions.</p>
+          <details id="draftPanel">
+            <summary>Experimental text draft</summary>
+            <p class="hint">Optional model test. It cannot run tools. The source cards work even when no draft is available.</p>
+            <button id="draft" disabled>Test an experimental draft</button>
+            <div id="proposal" hidden aria-live="polite">
+              <h3 id="review">Unverified draft</h3>
+              <p id="generated"></p>
+              <small id="draftStats"></small>
+              <blockquote id="fallback" hidden></blockquote>
+            </div>
+          </details>
           <p class="hint" id="model"></p>
-          <div id="proposal" hidden>
-            <h3 id="review">Unverified draft</h3>
-            <p id="generated"></p>
-            <small id="draftStats"></small>
-            <blockquote id="fallback" hidden></blockquote>
           </div>
         </div>
         <p class="hint muted" id="meta"></p>
@@ -89,6 +93,7 @@
       <div class="cite"><span class="id"></span><span class="path"></span><span class="inclusion"></span></div>
       <h3></h3>
       <p></p>
+      <button class="link snippet" type="button">Copy excerpt</button>
     </article>
   </template>
 </body>

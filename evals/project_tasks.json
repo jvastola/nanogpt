@@ -1,0 +1,194 @@
+[
+  {
+    "id": "data-01",
+    "family": "data",
+    "question": "Where can I check which split and source a refreshed chat record came from?",
+    "source": "README.md",
+    "contains": "ready/provenance.jsonl",
+    "answer": "Open ready/provenance.jsonl in the refresh directory. It records split groups, source labels and token offsets."
+  },
+  {
+    "id": "data-02",
+    "family": "data",
+    "question": "The collector found compressed and plain copies of one Codex rollout. Which one does it use?",
+    "source": "README.md",
+    "contains": "uses the plain rollout",
+    "answer": "The collector uses the plain rollout."
+  },
+  {
+    "id": "data-03",
+    "family": "data",
+    "question": "Why can setting observation weight to zero stop a chat-only training run?",
+    "source": "recipebook/AIR_EXPERIMENTS.md",
+    "contains": "leave an entire update ungraded",
+    "answer": "Zero weight can leave an entire update ungraded if every target is an observation. The trainer stops with an error."
+  },
+  {
+    "id": "data-04",
+    "family": "data",
+    "question": "How many unique chat records came from the PC alone after deduplication against both Macs?",
+    "source": null,
+    "contains": null,
+    "answer": "Unknown. The guides do not report the post-deduplication count unique to the PC."
+  },
+  {
+    "id": "training-01",
+    "family": "training",
+    "question": "My best optimizer learning rate is at the edge of the sweep. Should I promote it now?",
+    "source": "recipebook/TRAINING_CYCLE.md",
+    "contains": "a wider grid and a new budget",
+    "answer": "No. A winner on the boundary calls for a wider grid and a new budget."
+  },
+  {
+    "id": "training-02",
+    "family": "training",
+    "question": "Does extending context from a trained checkpoint keep the optimizer state?",
+    "source": "recipebook/PROJECT_READER.md",
+    "contains": "fresh optimizer, schedule and sampler",
+    "answer": "No. The extension loads the weights and starts a fresh optimizer, schedule and sampler."
+  },
+  {
+    "id": "training-03",
+    "family": "training",
+    "question": "Which matrix learning rates should I try in the five-point Muon sweep?",
+    "source": "recipebook/TRAINING_CYCLE.md",
+    "contains": "0.005, 0.01, 0.02, 0.04, 0.08",
+    "answer": "Try 0.005, 0.01, 0.02, 0.04, 0.08 for the matrices. Keep the winning AdamW rate for the other groups."
+  },
+  {
+    "id": "training-04",
+    "family": "training",
+    "question": "What learning rate won the completed Muon sweep for the Studio model at a 2,048-token context?",
+    "source": null,
+    "contains": null,
+    "answer": "Unknown. The guides give no winning rate for that model and context."
+  },
+  {
+    "id": "evaluation-01",
+    "family": "evaluation",
+    "question": "What does a null target_seconds mean in a training benchmark?",
+    "source": "COMPUTE_MULTIPLIERS.md",
+    "contains": "no qualifying measurement",
+    "answer": "There was no qualifying measurement of the time to the target."
+  },
+  {
+    "id": "evaluation-02",
+    "family": "evaluation",
+    "question": "How many assistant tokens survived overlap filtering in the Air versus v3 chat comparison?",
+    "source": "recipebook/AIR_EXPERIMENTS.md",
+    "contains": "10,054 ordinary assistant tokens",
+    "answer": "The comparison retained 10,054 ordinary assistant tokens across 44 documents."
+  },
+  {
+    "id": "evaluation-03",
+    "family": "evaluation",
+    "question": "Can I add peak process RSS and MPS device memory to get total unified memory use?",
+    "source": "recipebook/BENCHMARKS.md",
+    "contains": "overlap on unified memory",
+    "answer": "No. Those measures overlap on unified memory. The MPS figures are end-of-training snapshots."
+  },
+  {
+    "id": "evaluation-04",
+    "family": "evaluation",
+    "question": "What was the median time for a human reviewer to verify a Project Reader citation?",
+    "source": null,
+    "contains": null,
+    "answer": "Unknown. The guides do not report a median human verification time."
+  },
+  {
+    "id": "agent-01",
+    "family": "agent",
+    "question": "My sandbox trace says answered. Does that prove the tool sequence was correct?",
+    "source": "recipebook/CAPABILITY_UPDATE.md",
+    "contains": "the model returned text",
+    "answer": "No. It only means the model returned text. The separate grader checks the trace against a reference."
+  },
+  {
+    "id": "agent-02",
+    "family": "agent",
+    "question": "What caused all fifteen decoy failures in the lower learning rate tool pilot?",
+    "source": "recipebook/AGENT_PILOT.md",
+    "contains": "chose the wrong file",
+    "answer": "The model chose the wrong file in all fifteen cases."
+  },
+  {
+    "id": "agent-03",
+    "family": "agent",
+    "question": "In a Follow task, what do I do after reading the index file?",
+    "source": "recipebook/AGENT_PILOT.md",
+    "contains": "Return the second result",
+    "answer": "Read the index, then the file it names. Return the second result."
+  },
+  {
+    "id": "agent-04",
+    "family": "agent",
+    "question": "How many simultaneous sandbox agent sessions sustained one completed task per second on the Air?",
+    "source": null,
+    "contains": null,
+    "answer": "Unknown. The guides do not report a concurrency benchmark for sandbox agent sessions on the Air."
+  },
+  {
+    "id": "runtime-01",
+    "family": "runtime",
+    "question": "What should I do with a leftover .tmp file after a Tiny Machine crash?",
+    "source": "machine/README.md",
+    "contains": "inspect it before moving it aside",
+    "answer": "Inspect it before moving it aside. The runtime refuses to overwrite the temporary file."
+  },
+  {
+    "id": "runtime-02",
+    "family": "runtime",
+    "question": "Tiny Machine lookup limit in reference links?",
+    "source": "machine/README.md",
+    "contains": "16 reference links",
+    "answer": "The limit is 16 reference links."
+  },
+  {
+    "id": "runtime-03",
+    "family": "runtime",
+    "question": "Will a missing input halfway through a tick leave some registers updated?",
+    "source": "machine/README.md",
+    "contains": "the tick leaves state untouched",
+    "answer": "No. On a missing input the tick leaves state untouched. Supply the correction and retry."
+  },
+  {
+    "id": "runtime-04",
+    "family": "runtime",
+    "question": "What was the compiled file size of the Tiny Machine fold executable on Windows for Intel CPUs?",
+    "source": null,
+    "contains": null,
+    "answer": "Unknown. The documented size is for the embedded Apple M1 build."
+  },
+  {
+    "id": "deployment-01",
+    "family": "deployment",
+    "question": "Can I rebuild the synthetic sample pack directly over an existing output directory?",
+    "source": "recipebook/SAMPLE_PACK.md",
+    "contains": "overwrite an existing directory",
+    "answer": "No. The builder refuses to overwrite an existing directory. Use a fresh one."
+  },
+  {
+    "id": "deployment-02",
+    "family": "deployment",
+    "question": "How do I check the launcher on the Air without starting a full training job?",
+    "source": "README.md",
+    "contains": "one forward and backward pass on Metal",
+    "answer": "Run air_run.py in its default check mode. It verifies the files, audits repeated passages and checks one forward and backward pass on Metal."
+  },
+  {
+    "id": "deployment-03",
+    "family": "deployment",
+    "question": "Can I use the fused Metal softcap and loss kernel for the training backward pass?",
+    "source": "recipebook/METAL_EVAL.md",
+    "contains": "Autograd is prohibited",
+    "answer": "No. Autograd is prohibited for the evaluation kernel. The training objective and backward pass do not use it."
+  },
+  {
+    "id": "deployment-04",
+    "family": "deployment",
+    "question": "Which exact Docker image digest did the team use to deploy the training dashboard?",
+    "source": null,
+    "contains": null,
+    "answer": "Unknown. The guides do not identify a deployed dashboard container image or its digest."
+  }
+]

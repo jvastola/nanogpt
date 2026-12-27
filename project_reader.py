@@ -35,6 +35,27 @@ def safe(text):
     return text.strip()
 
 
+def table_focus(text, terms):
+    """Find a single unambiguous matching row in a Markdown table, if any."""
+    if not text.startswith("|") or not terms:
+        return None
+    best, score = None, 0
+    wanted = set(terms)
+    for i, line in enumerate(text.splitlines()):
+        if not line.endswith("|") or not line.startswith("|"):
+            continue
+        if i == 0 and re.search(r"\n\|\s*:?-+", text):
+            continue
+        key = line.split("|", 2)[1]
+        hits = wanted.intersection(words(line))
+        # Reward both the requested attribute and an explicit row identifier.
+        value = len(hits) + int(terms[0] in hits) + bool(wanted.intersection(words(key)))
+        if value >= score:
+            best = i if value > score else None
+            score = value
+    return best if score >= 2 else None
+
+
 @dataclass(frozen=True)
 class Passage:
     source: str
@@ -107,6 +128,7 @@ class Library:
         if any(not self.df[w] and (w in identifiers or any(c.isdigit() for c in w)) for w in wanted):
             return []
         total = sum(weights.values())
+        asks_for_value = re.match(r"\s*(which|how many|how much)\b", question, re.I)
         found = []
         for row, counts, heading, bigrams in self.rows:
             if source and row.source != source:
@@ -122,6 +144,11 @@ class Library:
             score = sum(weights[w] * (2.2 * counts[w] / (counts[w] + norm) + 0.52 * (w in heading))
                         for w in hits)
             score += sum(0.55 * (weights[a] + weights[b]) for a, b in pairs & bigrams)
+            if asks_for_value and terms[0] in body_hits:
+                score *= 1.2
+                focus = table_focus(row.text, terms)
+                if focus is not None and terms[0] in set(words(row.text.splitlines()[focus])):
+                    score *= 1.6
             found.append((score * coverage, row))
         unique = {}
         for _, passage in sorted(found, key=lambda r: -r[0]):
@@ -167,7 +194,8 @@ def pack(tok, question, hits, capacity, reserve):
         include = bool(safe(p.text)) and encode(render(evidence + [candidate])) + reserve <= capacity
         if include:
             evidence.append(candidate)
-        matches.append(dict(**asdict(p), number=i, included=include, excerpt=excerpt(p.text, question)))
+        matches.append(dict(**asdict(p), number=i, included=include, excerpt=excerpt(p.text, question),
+                            focus=table_focus(p.text, list(words(question)))))
     prompt = render(evidence)
     used = encode(prompt)
     return dict(matches=matches, prompt=prompt, window=capacity, reserve=reserve, input_tokens=used,
@@ -197,8 +225,14 @@ def lookup(library, tok, capacity, *, question, reserve=48, source="", document=
 def draft_warning(draft, matches):
     """Reject common unsupported outputs. Passing these checks is not semantic verification."""
     text = draft["text"]
+    if draft.get("stop") == "tool_call":
+        return "The model requested a tool. Drafts are text-only, so no command ran. Read the cited source below."
+    if draft.get("stop") == "think":
+        return "The model started a reasoning block instead of a reply. Read the cited source below."
+    if draft.get("stop") == "control":
+        return "The model switched out of the reply format. Read the cited source below."
     if not text:
-        return "The model stopped without an answer."
+        return "The model ended its reply before writing any text. The source below is still available."
     if re.search(r"(.{2,48})\1{3,}", text, re.S):
         return "The model repeated a phrase."
     if draft["capped"]:
