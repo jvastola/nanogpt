@@ -1,0 +1,200 @@
+[
+  {
+    "query": "Read lines 23 through 28 of recipebook/TRAINING_CYCLE.md.",
+    "action": "read",
+    "source": "recipebook/TRAINING_CYCLE.md",
+    "start": 23,
+    "end": 28
+  },
+  {
+    "query": "recipebook/M1_ULTRA.md, just line 82 please",
+    "action": "read",
+    "source": "recipebook/M1_ULTRA.md",
+    "start": 82,
+    "end": 82
+  },
+  {
+    "query": "Can I see lines 66–71 in MIXING.md?",
+    "action": "read",
+    "source": "MIXING.md",
+    "start": 66,
+    "end": 71
+  },
+  {
+    "query": "Open recipebook/BENCHMARKS.md at lines 17-28.",
+    "action": "read",
+    "source": "recipebook/BENCHMARKS.md",
+    "start": 17,
+    "end": 28
+  },
+  {
+    "query": "What's on line 17 of recipebook/PARALLEL_DATA.md?",
+    "action": "read",
+    "source": "recipebook/PARALLEL_DATA.md",
+    "start": 17,
+    "end": 17
+  },
+  {
+    "query": "Pull up the bit from line 46 to line 52 in recipebook/CURRICULUM.md.",
+    "action": "read",
+    "source": "recipebook/CURRICULUM.md",
+    "start": 46,
+    "end": 52
+  },
+  {
+    "query": "Search the guides for \"--timing-warmup\".",
+    "action": "grep",
+    "pattern": "--timing-warmup"
+  },
+  {
+    "query": "In MIXING.md which lines mention \"SWE-smith-trajectories\"?",
+    "action": "grep",
+    "source": "MIXING.md",
+    "pattern": "SWE-smith-trajectories"
+  },
+  {
+    "query": "Any hits for \"world_corner\" across the docs?",
+    "action": "grep",
+    "pattern": "world_corner"
+  },
+  {
+    "query": "grep \"greedy decoding\" in recipebook/AGENT_PILOT.md",
+    "action": "grep",
+    "source": "recipebook/AGENT_PILOT.md",
+    "pattern": "greedy decoding"
+  },
+  {
+    "query": "I need every occurrence of \"--masked-head\" from recipebook/PARALLEL_DATA.md",
+    "action": "grep",
+    "source": "recipebook/PARALLEL_DATA.md",
+    "pattern": "--masked-head"
+  },
+  {
+    "query": "\"Check the 96 probes\" is the exact wording. Where does it appear?",
+    "action": "grep",
+    "pattern": "Check the 96 probes"
+  },
+  {
+    "query": "Show me the lines around \"world_corner\".",
+    "action": "context",
+    "pattern": "world_corner"
+  },
+  {
+    "query": "In recipebook/TRAINING_CYCLE.md, pull the first hit for \"Plain AdamW\" with a few lines either side.",
+    "action": "context",
+    "source": "recipebook/TRAINING_CYCLE.md",
+    "pattern": "Plain AdamW"
+  },
+  {
+    "query": "I want to see what comes before and after \"Check the 96 probes\".",
+    "action": "context",
+    "pattern": "Check the 96 probes"
+  },
+  {
+    "query": "Could you find \"Profile before changes\" in recipebook/METAL_EVAL.md and include the surrounding lines?",
+    "action": "context",
+    "source": "recipebook/METAL_EVAL.md",
+    "pattern": "Profile before changes"
+  },
+  {
+    "query": "Give me some context around the first mention of \"Three methods, one budget\" in the docs.",
+    "action": "context",
+    "pattern": "Three methods, one budget"
+  },
+  {
+    "query": "recipebook/M1_ULTRA.md has a section called \"First day on the Studio\". Can you open a few lines around that heading?",
+    "action": "context",
+    "source": "recipebook/M1_ULTRA.md",
+    "pattern": "First day on the Studio"
+  },
+  {
+    "query": "List guide names matching \"recipebook/*TRAIN*.md\".",
+    "action": "glob",
+    "pattern": "recipebook/*TRAIN*.md"
+  },
+  {
+    "query": "Which files fit \"*README.md\"?",
+    "action": "glob",
+    "pattern": "*README.md"
+  },
+  {
+    "query": "Can you show me all the paths for \"recipebook/M*.md\"?",
+    "action": "glob",
+    "pattern": "recipebook/M*.md"
+  },
+  {
+    "query": "glob \"recipebook/*PILOT*.md\"",
+    "action": "glob",
+    "pattern": "recipebook/*PILOT*.md"
+  },
+  {
+    "query": "\"recipebook/P*.md\" — filenames only, please",
+    "action": "glob",
+    "pattern": "recipebook/P*.md"
+  },
+  {
+    "query": "What docs do we have under \"recipebook/*DATA*.md\"?",
+    "action": "glob",
+    "pattern": "recipebook/*DATA*.md"
+  },
+  {
+    "query": "In the curriculum experiment, how many training probes does each skill and level reserve?",
+    "action": "lookup",
+    "source": "recipebook/CURRICULUM.md",
+    "contains": "Reserve eight training probes per skill and level"
+  },
+  {
+    "query": "What was the longest episode in the synthetic sample pack, measured in generated tokens?",
+    "action": "lookup",
+    "source": "recipebook/SAMPLE_PACK.md",
+    "contains": "The longest episode generates 40"
+  },
+  {
+    "query": "Which part of the ground stays flat around the viewer in the Seraph?",
+    "action": "lookup",
+    "source": "recipebook/PARALLEL_DATA.md",
+    "contains": "central nine metres of ground flat"
+  },
+  {
+    "query": "For the tiny fixed-window evaluation on Metal, how many positions in each row are projected?",
+    "action": "lookup",
+    "source": "recipebook/METAL_EVAL.md",
+    "contains": "Only the final 64 per row are projected"
+  },
+  {
+    "query": "How many demonstrations of each task type did the tool pilot generate for training?",
+    "action": "lookup",
+    "source": "recipebook/AGENT_PILOT.md",
+    "contains": "builds 512 demonstrations of each task type"
+  },
+  {
+    "query": "How many initial updates does the benchmark exclude by default from training timing?",
+    "action": "lookup",
+    "source": "recipebook/BENCHMARKS.md",
+    "contains": "The first 10 updates are excluded by default"
+  },
+  {
+    "query": "Do not read lines 23 through 28 of recipebook/TRAINING_CYCLE.md.",
+    "action": "abstain"
+  },
+  {
+    "query": "Don't search the guides for \"--timing-warmup\".",
+    "action": "abstain"
+  },
+  {
+    "query": "Delete guide names matching \"recipebook/*TRAIN*.md\".",
+    "action": "abstain"
+  },
+  {
+    "query": "What's on line 17?",
+    "action": "abstain"
+  },
+  {
+    "query": "Replace \"greedy decoding\" in recipebook/AGENT_PILOT.md with \"sampling\".",
+    "action": "abstain"
+  },
+  {
+    "query": "Can you email the benchmark results to my team?",
+    "action": "abstain"
+  }
+]
