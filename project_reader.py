@@ -98,12 +98,15 @@ def passages(source, first, title, body):
 class Library:
     """Small in-memory BM25 index. A pasted document replaces the guide for one request."""
 
-    def __init__(self, sections):
+    def __init__(self, sections, *, keep_lines=False):
         self.rows = []
+        self.lines = {}
         self.df = Counter()
         self.sources = set()
         for source, first, title, body in sections:
             self.sources.add(source)
+            if keep_lines:
+                self.lines.setdefault(source, []).extend(enumerate(body.split("\n"), first))
             heading = set(words(title + " " + Path(source).stem))
             for p in passages(source, first, title, body):
                 tokens = list(words(p.text))
@@ -114,7 +117,7 @@ class Library:
 
     @classmethod
     def guide(cls, root=ROOT):
-        return cls(_sections(root))
+        return cls(_sections(root), keep_lines=True)
 
     def rank(self, question, source="", limit=5):
         terms = list(words(question))

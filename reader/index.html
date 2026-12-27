@@ -25,6 +25,7 @@
       </div>
       <div class="tabs" role="group" aria-label="Search material">
         <button id="guide" aria-pressed="true">Project guides</button>
+        <button id="exact" aria-pressed="false" hidden>Exact text</button>
         <button id="paste" aria-pressed="false">Paste text</button>
       </div>
     </div>
@@ -48,6 +49,9 @@
         <button type="button" class="example" data-question="When does a stored tower transform expire in the Seraph fold?">Seraph geometry</button>
         <button type="button" class="example" data-question="How much pilot disk space should I budget for studio-wide?">Studio disk budget</button>
         <button type="button" class="example" data-question="Which seeds should I use to confirm the AdamW and Muon sweep winners?">Optimizer sweep</button>
+        <button type="button" class="example literal" data-question="Plain AdamW" hidden>Plain AdamW</button>
+        <button type="button" class="example literal" data-question="--block-size" hidden>--block-size</button>
+        <button type="button" class="example literal" data-question="train_chat.bin" hidden>train_chat.bin</button>
       </div>
     </form>
     <div id="notice" role="alert" hidden></div>
@@ -60,7 +64,12 @@
         <div id="matches" aria-live="polite"></div>
       </section>
       <aside>
-        <div class="panel">
+        <div class="panel" id="exactNote" hidden>
+          <h2>Exact text search</h2>
+          <p>Matches are case-sensitive. Choose a guide to narrow the results, then open nearby lines to check the context.</p>
+          <p class="hint">Search reads the local guides directly. It shows up to 12 matching lines without using the model.</p>
+        </div>
+        <div class="panel" id="contextPanel">
           <div class="row"><h2>Context window</h2><span class="mono" id="window"></span></div>
           <div id="meter" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
           <dl>
@@ -82,7 +91,6 @@
             </div>
           </details>
           <p class="hint" id="model"></p>
-          </div>
         </div>
         <p class="hint muted" id="meta"></p>
       </aside>

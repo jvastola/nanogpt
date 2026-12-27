@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const fmt = n => n.toLocaleString();
-let pasted = false, info, last, generation = 0;
+let pasted = false, exact = false, info, last, generation = 0;
 
 function current() {
   return {
@@ -41,22 +41,30 @@ function reset() {
   el("matches").replaceChildren();
   const p = document.createElement("p");
   p.className = "empty";
-  p.textContent = pasted ? "Paste a document and ask about it." : "Type a question or try one of the examples.";
+  p.textContent = pasted ? "Paste a document and ask about it." :
+    exact ? "Enter a case-sensitive phrase, filename or flag." : "Type a question or try one of the examples.";
   el("matches").append(p);
   if (info) budget(null);
 }
 
-function mode(usePaste) {
-  if (pasted === usePaste) return;
+function mode(usePaste, literal = false) {
+  if (pasted === usePaste && exact === literal) return;
   pasted = usePaste;
-  el("guide").setAttribute("aria-pressed", String(!pasted));
+  exact = literal;
+  el("guide").setAttribute("aria-pressed", String(!pasted && !exact));
+  el("exact").setAttribute("aria-pressed", String(exact));
   el("paste").setAttribute("aria-pressed", String(pasted));
+  el("contextPanel").hidden = exact;
+  el("exactNote").hidden = !exact;
+  document.querySelectorAll(".example").forEach(b => b.hidden = b.classList.contains("literal") !== exact);
   el("pasteBox").hidden = !pasted;
   el("guideOptions").hidden = pasted;
   el("question").value = "";
   el("document").value = "";
   el("size").textContent = "";
-  el("question").placeholder = pasted ? "Ask about the pasted text…" : "Ask a question about the project…";
+  el("question").maxLength = exact ? 240 : 1600;
+  el("question").placeholder = pasted ? "Ask about the pasted text…" :
+    exact ? "Find this exact text in the guides…" : "Ask a question about the project…";
   el("meta").textContent = pasted ? "Only the pasted document is searched." : libraryLabel();
   reset();
   el(pasted ? "document" : "question").focus();
@@ -119,31 +127,80 @@ async function copyText(button, text) {
   }
 }
 
+function nearby(hit) {
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Show nearby lines";
+  const pre = document.createElement("pre");
+  details.append(summary, pre);
+  details.ontoggle = async () => {
+    if (!details.open || pre.textContent) return;
+    pre.textContent = "Reading…";
+    try {
+      const line = hit.line + (hit.focus ?? 0);
+      const response = await fetch("/api/lines", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({source: hit.source, line})
+      });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      pre.replaceChildren();
+      for (const row of data.rows) {
+        const node = document.createElement(row.line === line ? "mark" : "span");
+        node.textContent = row.line + "  " + row.text;
+        pre.append(node, "\n");
+      }
+      if (data.truncated) pre.append("Some long lines are shortened.");
+    } catch {
+      pre.textContent = "Unable to read this guide.";
+    }
+  };
+  return details;
+}
+
 function render(result) {
+  if (exact) {
+    result.matches = result.rows.map((row, i) => ({
+      ...row, end: row.line, number: i + 1, excerpt: row.text, heading: ""
+    }));
+  }
   last = result;
-  budget(result);
+  if (!exact) budget(result);
   const n = result.matches.length;
   const count = result.matches.filter(r => r.included).length;
-  el("heading").textContent = n ? "Source matches (" + n + ")" : "No close match";
+  el("heading").textContent = exact ? "Matching lines (" + n + ")" : n ? "Source matches (" + n + ")" : "No close match";
   el("matches").replaceChildren();
   el("draft").disabled = !count;
-  el("context").hidden = el("copy").hidden = !n;
-  el("prompt").textContent = result.prompt;
+  el("copy").hidden = !n;
+  el("context").hidden = exact || !n;
+  el("prompt").textContent = result.prompt || "";
   el("copy").textContent = "Copy citations";
   if (!n) {
-    message("No passage matched closely enough. Try a specific project name, setting or phrase.");
+    message(exact ? "No exact match. Check capitalization or try a shorter phrase." :
+      "No passage matched closely enough. Try a specific project name, setting or phrase.");
     return;
   }
-  if (!count) message("No whole passage fits with this question. Shorten it or reduce the reply budget.");
+  if (!exact && !count) message("No whole passage fits with this question. Shorten it or reduce the reply budget.");
+  if (exact && result.truncated) message("Results shortened. Filter by guide or search for a longer phrase.");
   for (const hit of result.matches) {
     const item = el("card").content.cloneNode(true);
     item.querySelector(".id").textContent = "[" + hit.number + "]";
     item.querySelector(".path").textContent = cite(hit);
-    item.querySelector(".inclusion").textContent = hit.included ? "In prompt" : "Outside window";
+    item.querySelector(".inclusion").textContent = exact ? "Exact match" : hit.included ? "In prompt" : "Outside window";
     item.querySelector("article").classList.toggle("included", hit.included);
     item.querySelector("h3").textContent = hit.heading;
     const body = item.querySelector("p");
-    if (hit.number === 1 && !hit.text.includes("|")) {
+    if (exact) {
+      item.querySelector("h3").hidden = true;
+      const phrase = el("question").value.trim();
+      const parts = hit.text.split(phrase);
+      body.append(parts.shift());
+      for (const part of parts) {
+        const mark = document.createElement("mark");
+        mark.textContent = phrase;
+        body.append(mark, part);
+      }
+    } else if (hit.number === 1 && !hit.text.includes("|")) {
       body.classList.add("quote");
       item.querySelector("h3").textContent = "Closest excerpt · " + hit.heading;
       showPassage(body, hit.excerpt);
@@ -159,6 +216,7 @@ function render(result) {
     } else showPassage(body, hit.text, hit.focus);
     const chosen = selection(hit);
     const copy = item.querySelector(".snippet");
+    if (info.guide_lines && !pasted) copy.before(nearby(hit));
     if (Number.isInteger(hit.focus)) copy.textContent = "Copy matching row";
     copy.onclick = () => copyText(copy, chosen.label + "\n" + chosen.text);
     el("matches").append(item);
@@ -189,8 +247,9 @@ async function ask(draft = false) {
   if (draft) el("draft").textContent = "Generating locally…";
   else el("matches").textContent = "Searching…";
   try {
-    const res = await fetch(draft ? "/api/draft" : "/api/search", {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+    const res = await fetch(exact ? "/api/lines" : draft ? "/api/draft" : "/api/search", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(exact ? {source: body.source, pattern: body.question} : body)
     });
     const result = await res.json();
     if (ticket !== generation) return;
@@ -217,6 +276,7 @@ function libraryLabel() {
 
 el("query").onsubmit = event => { event.preventDefault(); ask(); };
 el("guide").onclick = () => mode(false);
+el("exact").onclick = () => mode(false, true);
 el("paste").onclick = () => mode(true);
 el("question").oninput = reset;
 el("source").onchange = () => el("question").value.trim() ? ask() : reset();
@@ -241,6 +301,7 @@ async function start() {
     const response = await fetch("/api/status");
     if (!response.ok) throw new Error("Cannot read server status");
     info = await response.json();
+    el("exact").hidden = !info.guide_lines;
     el("status").textContent = "Local · " + (info.parameters / 1e6).toFixed(2) + "M · " + info.device.toUpperCase();
     el("status").classList.add("ready");
     el("meta").textContent = libraryLabel();

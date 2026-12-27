@@ -25,6 +25,9 @@ button{font-size:14px;font-weight:560;padding:9px 14px;transition:background-col
 button:disabled{opacity:.55;cursor:default}
 button:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
 .tabs{background:#e8ede6;padding:4px;border-radius:11px;white-space:nowrap}
+#exactNote p,article pre{margin-top:12px}
+article pre{color:var(--ink);line-height:1.7}
+@media(max-width:440px){.tabs button{padding:8px 7px;font-size:12px}}
 button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #14382d20}
 .search,.panel,article,#pasteBox{background:white;border:1px solid var(--edge);border-radius:15px}
 .search{padding:10px 11px 10px 19px;gap:15px;box-shadow:0 3px 8px #14382d06;border-color:#bacbc0;color:var(--muted)}

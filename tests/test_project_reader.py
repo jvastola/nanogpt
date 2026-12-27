@@ -22,7 +22,7 @@ def tok():
 @pytest.fixture
 def library():
     return Library([("spec.md", 3, "Operations", "## Operations\n\nThe Cedar queue holds 713 jobs."),
-                    ("other.md", 5, "Operations", "The Elm queue holds 28 jobs.")])
+                    ("other.md", 5, "Operations", "The Elm queue holds 28 jobs.")], keep_lines=True)
 
 
 def test_long_paste_isolated_and_correctly_cited(library, tok):
@@ -139,6 +139,19 @@ def test_server_rebuilds_prompt_and_withholds_bad_drafts(reader, monkeypatch):
     assert report["drafts"] == dict(attempted=1, withheld=1, expected_phrase_visible=0)
 
 
+def test_guide_lines_are_literal_and_restricted_to_loaded_guides(reader):
+    assert reader.lines({"pattern": "Cedar.*"})["rows"] == []
+    assert reader.lines({"pattern": "Cedar", "source": "other.md"})["rows"] == []
+    rows = reader.lines({"source": "spec.md", "line": 5})["rows"]
+    assert [r["line"] for r in rows] == [3, 4, 5]
+    assert "713" in rows[-1]["text"]
+    for body in ([], {"pattern": "abc\npath: other.md"}, {"source": "../x", "line": 2},
+                 {"source": "spec.md", "line": True}, {"pattern": "x", "cmd": "ls"},
+                 {"document": "private", "pattern": "private"}):
+        with pytest.raises(ValueError):
+            reader.lines(body)
+
+
 def test_local_http_api(reader):
     try:
         server = serve(reader, 0)
@@ -163,6 +176,9 @@ def test_local_http_api(reader):
         status, result = request("/api/search", json.dumps({"question": "Cedar queue"}))
         assert status == 200 and json.loads(result)["matches"][0]["source"] == "spec.md"
         assert request("/api/draft", "{}")[0] == 400
+        status, body = request("/api/lines", json.dumps({"pattern": "713"}))
+        assert status == 200 and json.loads(body)["rows"][0]["line"] == 5
+        assert request("/api/lines", '{"tool": "exec_command"}')[0] == 400
     finally:
         server.shutdown()
         server.server_close()

@@ -13,6 +13,7 @@ from tokenizers import Tokenizer
 from model import GPT, GPTConfig, KVCache
 from prepare import END, EOT, THINK, TOOL_CALL, SPECIAL_TOKENS, RESERVED_TOKENS
 from project_reader import Library, ROOT, PASTE_LIMIT, lookup, evaluate, draft_warning
+from reader_tools import run_call
 
 
 class Reader:
@@ -34,7 +35,28 @@ class Reader:
         self.info = dict(sources=sorted(self.library.sources), passages=len(self.library.rows),
                          context=self.capacity, checkpoint=Path(checkpoint).parent.name,
                          iteration=ckpt.get("iter"), parameters=self.model.num_params(),
-                         paste_limit=PASTE_LIMIT, device=device)
+                         paste_limit=PASTE_LIMIT, device=device, guide_lines=True)
+
+    def lines(self, payload):
+        """Only a literal phrase or a line number. Never accept tool syntax over HTTP."""
+        if not isinstance(payload, dict):
+            raise ValueError("Expected guide lookup fields")
+        source = payload.get("source", "")
+        if not isinstance(source, str) or (source and source not in self.library.sources):
+            raise ValueError("Unknown guide")
+        if set(payload) == {"source", "line"} and source:
+            line = payload["line"]
+            if type(line) is not int or not 1 <= line <= 10_000_000:
+                raise ValueError("Expected a positive line number")
+            call = f"Read\nfile_path: {source}\noffset: {max(1, line - 3)}\nlimit: 12"
+        elif set(payload) in ({"pattern"}, {"pattern", "source"}):
+            pattern = payload["pattern"]
+            if not isinstance(pattern, str) or pattern.splitlines() != [pattern]:
+                raise ValueError("Expected a single line of text")
+            call = "Grep\npattern: " + pattern + (f"\npath: {source}" if source else "")
+        else:
+            raise ValueError("Expected a phrase or a guide and line number")
+        return run_call(call, docs=self.library.lines)
 
     @torch.inference_mode()
     def draft(self, prompt, budget, *, text_only=False):
@@ -136,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.send_data(403, {"error": "Local requests only"})
-        if self.path not in ("/api/search", "/api/draft"):
+        if self.path not in ("/api/search", "/api/draft", "/api/lines"):
             return self.send_data(404, {"error": "Unknown resource"})
         if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
             return self.send_data(415, {"error": "Send JSON with a content length"})
@@ -146,7 +168,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data(413, {"error": "Request size outside allowed range"})
             data = json.loads(self.rfile.read(size).decode("utf-8"))
             # Never accept a raw inference prompt, arbitrary path or client-supplied matches.
-            result = self.server.reader.query(data, generate=self.path == "/api/draft")
+            if self.path == "/api/lines":
+                result = self.server.reader.lines(data)
+            else:
+                result = self.server.reader.query(data, generate=self.path == "/api/draft")
         except (UnicodeError, json.JSONDecodeError, RecursionError, OverflowError):
             return self.send_data(400, {"error": "Invalid JSON or text"})
         except ValueError as error:
