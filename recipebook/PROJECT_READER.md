@@ -17,6 +17,14 @@ Open [the local reader](http://127.0.0.1:8787/). Substitute
 The CPU serves the interface and optional draft by default. Stop it with
 Control-C. The server is intended for local use on a trusted Mac.
 
+Choose **Exact text** for a literal, case-sensitive search across the guides.
+Try a command flag, filename or short phrase. Use **Show nearby lines** to
+read the surrounding source with line numbers. The viewer shows up to 12
+matches and clips long lines. Select one guide to narrow a common search.
+Exact search and nearby lines work without generating a draft. The
+[tool call study](../evals/TOOL_CALLS.md) covers the offline command format,
+the separate private training inventory and the checkpoint tests.
+
 1. Ask about a project decision, or choose **Paste text** and supply up
    to 160,000 characters of notes, logs or specifications. Pasted text
    replaces the library for that request. Switching back clears the input.

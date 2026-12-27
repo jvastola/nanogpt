@@ -70,6 +70,10 @@ passed the draft checks on any of the 22 prompts either.
 
 ## Simulated file actions
 
+The [training call inventory and guide test](TOOL_CALLS.md) measures which
+operations occur in training and whether the checkpoints can request a
+specific line range from a real guide. The file tasks below use synthetic data.
+
 Each engineering seed changes fictional filenames and values across four
 job types and 12 task families. The simulator supplies an observation only
 after an exact, authorized call. Success requires the whole ordered trace,
