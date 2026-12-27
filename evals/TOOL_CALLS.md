@@ -1,5 +1,8 @@
 # What the training calls can teach us
 
+The [action controller study](ACTION_POLICY.md) trains a small head on
+verified guide tasks and compares its decisions with deterministic rules.
+
 For exact phrases, use **Exact text** in the [Project Reader](../recipebook/PROJECT_READER.md).
 For a question, use **Project guides** and expand **Show nearby lines** on a
 citation. Both operations read from the same masked snapshot of tracked

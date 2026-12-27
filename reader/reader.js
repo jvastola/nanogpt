@@ -1,11 +1,13 @@
 "use strict";
 const el = id => document.getElementById(id);
 const fmt = n => n.toLocaleString();
-let pasted = false, exact = false, info, last, generation = 0;
+let pasted = false, exact = false, agent = false, info, last, generation = 0;
 
 function current() {
+  const question = el("question").value.trim();
+  if (agent) return {question};
   return {
-    question: el("question").value.trim(),
+    question,
     reserve: Number(el("reserve").value),
     source: pasted ? "" : el("source").value,
     document: pasted ? el("document").value : ""
@@ -30,7 +32,10 @@ function reset() {
   generation++;
   last = null;
   message("");
-  el("heading").textContent = "Source matches";
+  el("heading").textContent = agent ? "Agent results" : "Source matches";
+  el("trace").hidden = true;
+  el("steps").replaceChildren();
+  el("route").textContent = el("score").textContent = "";
   el("context").hidden = el("copy").hidden = el("proposal").hidden = true;
   el("context").open = false;
   el("prompt").textContent = el("generated").textContent = el("fallback").textContent = "";
@@ -41,31 +46,36 @@ function reset() {
   el("matches").replaceChildren();
   const p = document.createElement("p");
   p.className = "empty";
-  p.textContent = pasted ? "Paste a document and ask about it." :
+  p.textContent = agent ? "Enter a request or try an example to see the tool calls and sources." :
+    pasted ? "Paste a document and ask about it." :
     exact ? "Enter a case-sensitive phrase, filename or flag." : "Type a question or try one of the examples.";
   el("matches").append(p);
   if (info) budget(null);
 }
 
-function mode(usePaste, literal = false) {
-  if (pasted === usePaste && exact === literal) return;
-  pasted = usePaste;
-  exact = literal;
-  el("guide").setAttribute("aria-pressed", String(!pasted && !exact));
-  el("exact").setAttribute("aria-pressed", String(exact));
-  el("paste").setAttribute("aria-pressed", String(pasted));
-  el("contextPanel").hidden = exact;
+function mode(name) {
+  if (el(name).getAttribute("aria-pressed") === "true") return;
+  pasted = name === "paste";
+  exact = name === "exact";
+  agent = name === "agent";
+  document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-pressed", String(b.id === name)));
+  el("contextPanel").hidden = exact || agent;
   el("exactNote").hidden = !exact;
-  document.querySelectorAll(".example").forEach(b => b.hidden = b.classList.contains("literal") !== exact);
+  el("actionPanel").hidden = !agent;
+  el("source").hidden = agent;
+  el("findLabel").textContent = agent ? "Run agent" : "Find sources";
+  document.querySelector(".layout").classList.toggle("agent-view", agent);
+  document.querySelectorAll(".example").forEach(b => b.hidden = (b.dataset.mode || "guide") !== name);
   el("pasteBox").hidden = !pasted;
   el("guideOptions").hidden = pasted;
   el("question").value = "";
   el("document").value = "";
   el("size").textContent = "";
-  el("question").maxLength = exact ? 240 : 1600;
-  el("question").placeholder = pasted ? "Ask about the pasted text…" :
+  el("question").maxLength = agent ? 500 : exact ? 240 : 1600;
+  el("question").placeholder = agent ? "What should the agent look up?" : pasted ? "Ask about the pasted text…" :
     exact ? "Find this exact text in the guides…" : "Ask a question about the project…";
-  el("meta").textContent = pasted ? "Only the pasted document is searched." : libraryLabel();
+  el("meta").textContent = agent ? "Local project guides only. No edits, shell commands or generated drafts." :
+    pasted ? "Only the pasted document is searched." : libraryLabel();
   reset();
   el(pasted ? "document" : "question").focus();
 }
@@ -119,11 +129,12 @@ function selection(hit) {
 }
 
 async function copyText(button, text) {
+  const ticket = generation;
   try {
     await navigator.clipboard.writeText(text);
-    button.textContent = "Copied";
+    if (ticket === generation) button.textContent = "Copied";
   } catch {
-    message("Clipboard access is unavailable. Select and copy the passage directly.");
+    if (ticket === generation) message("Clipboard access is unavailable. Select and copy the passage directly.");
   }
 }
 
@@ -156,6 +167,60 @@ function nearby(hit) {
     }
   };
   return details;
+}
+
+function renderAgent(result) {
+  const listing = result.action === "glob";
+  const rows = result.status === "ok" ? result.rows : [];
+  const labels = {abstain: "Needs clarification", blocked: "Request blocked", no_match: "No match"};
+  const title = listing ? "Matching guides" : "Source lines";
+  el("heading").textContent = rows.length ? title + " (" + rows.length + ")" : labels[result.status] || "No results";
+  el("trace").hidden = false;
+  el("route").textContent = "Route · " + result.action;
+  if (result.action !== "abstain" && Number.isFinite(result.score)) el("score").textContent = "Score " + result.score.toFixed(3);
+  for (const step of result.steps) {
+    const item = document.createElement("li");
+    const tool = document.createElement("strong");
+    tool.textContent = step.tool;
+    const detail = document.createElement("div");
+    detail.className = "mono";
+    detail.textContent = step.detail;
+    item.append(tool, detail);
+    el("steps").append(item);
+  }
+  const note = document.createElement("p");
+  note.className = rows.length ? "agent-note" : "empty";
+  note.textContent = result.message;
+  if (result.truncated) note.append(" Results shortened. Try a narrower request.");
+  el("matches").replaceChildren(note);
+  if (!rows.length) return;
+
+  // Keep adjacent lines together and preserve the order returned by the tools.
+  const article = document.createElement("article");
+  article.className = "evidence";
+  let previous;
+  const citations = [];
+  for (const row of rows) {
+    if (row.source !== previous) {
+      const source = document.createElement("h3");
+      source.className = "path";
+      source.textContent = row.source;
+      article.append(source);
+      previous = row.source;
+    }
+    if (Number.isInteger(row.line)) {
+      const line = document.createElement("p");
+      const number = document.createElement("span");
+      number.textContent = row.line;
+      line.append(number, row.text);
+      article.append(line);
+      citations.push(row.source + " · L" + row.line + "  " + row.text);
+    } else citations.push(row.source);
+  }
+  el("matches").append(article);
+  el("copy").hidden = false;
+  el("copy").textContent = listing ? "Copy file names" : "Copy citations";
+  last = {citations: citations.join("\n")};
 }
 
 function render(result) {
@@ -239,15 +304,15 @@ async function ask(draft = false) {
   if (!info) return;
   const body = current();
   if (!draft) reset();
-  if (!body.question) return message("Enter a question.");
+  if (!body.question) return message(agent ? "Enter a request." : "Enter a question.");
   if (pasted && !body.document.trim()) return message("Add text to search first.");
   const ticket = ++generation;
   el("find").disabled = el("draft").disabled = true;
   el("proposal").hidden = true;
   if (draft) el("draft").textContent = "Generating locally…";
-  else el("matches").textContent = "Searching…";
+  else el("matches").textContent = agent ? "Checking the request…" : "Searching…";
   try {
-    const res = await fetch(exact ? "/api/lines" : draft ? "/api/draft" : "/api/search", {
+    const res = await fetch(agent ? "/api/agent" : exact ? "/api/lines" : draft ? "/api/draft" : "/api/search", {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify(exact ? {source: body.source, pattern: body.question} : body)
     });
@@ -255,7 +320,8 @@ async function ask(draft = false) {
     if (ticket !== generation) return;
     if (!res.ok) throw new Error(result.error);
     message("");
-    render(result);
+    if (agent) renderAgent(result);
+    else render(result);
   } catch (error) {
     if (ticket !== generation) return;
     if (!draft) el("matches").replaceChildren();
@@ -263,7 +329,7 @@ async function ask(draft = false) {
   } finally {
     if (ticket === generation) {
       el("find").disabled = false;
-      el("draft").disabled = !last?.matches.some(r => r.included);
+      el("draft").disabled = !last?.matches?.some(r => r.included);
       el("draft").textContent = "Test an experimental draft";
     }
   }
@@ -275,9 +341,7 @@ function libraryLabel() {
 }
 
 el("query").onsubmit = event => { event.preventDefault(); ask(); };
-el("guide").onclick = () => mode(false);
-el("exact").onclick = () => mode(false, true);
-el("paste").onclick = () => mode(true);
+document.querySelectorAll(".tabs button").forEach(button => button.onclick = () => mode(button.id));
 el("question").oninput = reset;
 el("source").onchange = () => el("question").value.trim() ? ask() : reset();
 el("reserve").onchange = () => last ? ask() : reset();
@@ -292,6 +356,8 @@ document.querySelectorAll(".example").forEach(button => button.onclick = () => {
   ask();
 });
 el("copy").onclick = async () => {
+  if (!last) return;
+  if (agent) return copyText(el("copy"), last.citations);
   const lines = last.matches.map(hit => "[" + hit.number + "] " + cite(hit) + "\n" + hit.text);
   await copyText(el("copy"), lines.join("\n\n"));
 };
@@ -302,6 +368,7 @@ async function start() {
     if (!response.ok) throw new Error("Cannot read server status");
     info = await response.json();
     el("exact").hidden = !info.guide_lines;
+    el("agent").hidden = info.agent !== true;
     el("status").textContent = "Local · " + (info.parameters / 1e6).toFixed(2) + "M · " + info.device.toUpperCase();
     el("status").classList.add("ready");
     el("meta").textContent = libraryLabel();

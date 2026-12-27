@@ -23,9 +23,10 @@
         <h1>Project reader</h1>
         <p>Ask about one decision, check the source and copy the relevant lines.</p>
       </div>
-      <div class="tabs" role="group" aria-label="Search material">
+      <div class="tabs" role="group" aria-label="Reader mode">
         <button id="guide" aria-pressed="true">Project guides</button>
         <button id="exact" aria-pressed="false" hidden>Exact text</button>
+        <button id="agent" aria-pressed="false" hidden>Agent</button>
         <button id="paste" aria-pressed="false">Paste text</button>
       </div>
     </div>
@@ -41,7 +42,7 @@
         </svg>
         <input id="question" type="text" autocomplete="off" required maxlength="1600" aria-label="Question"
                placeholder="Ask a question about the project…">
-        <button class="primary" id="find" disabled>Find sources <span aria-hidden="true">↗</span></button>
+        <button class="primary" id="find" disabled><span id="findLabel">Find sources</span> <span aria-hidden="true">↗</span></button>
       </div>
       <div class="under" id="guideOptions">
         <select id="source" aria-label="Guide to search"></select>
@@ -49,9 +50,12 @@
         <button type="button" class="example" data-question="When does a stored tower transform expire in the Seraph fold?">Seraph geometry</button>
         <button type="button" class="example" data-question="How much pilot disk space should I budget for studio-wide?">Studio disk budget</button>
         <button type="button" class="example" data-question="Which seeds should I use to confirm the AdamW and Muon sweep winners?">Optimizer sweep</button>
-        <button type="button" class="example literal" data-question="Plain AdamW" hidden>Plain AdamW</button>
-        <button type="button" class="example literal" data-question="--block-size" hidden>--block-size</button>
-        <button type="button" class="example literal" data-question="train_chat.bin" hidden>train_chat.bin</button>
+        <button type="button" class="example" data-mode="exact" data-question="Plain AdamW" hidden>Plain AdamW</button>
+        <button type="button" class="example" data-mode="exact" data-question="--block-size" hidden>--block-size</button>
+        <button type="button" class="example" data-mode="exact" data-question="train_chat.bin" hidden>train_chat.bin</button>
+        <button type="button" class="example" data-mode="agent" data-question='Show the lines around "Plain AdamW" in recipebook/TRAINING_CYCLE.md' hidden>Find context</button>
+        <button type="button" class="example" data-mode="agent" data-question="Read lines 23-28 of recipebook/TRAINING_CYCLE.md" hidden>Read a range</button>
+        <button type="button" class="example" data-mode="agent" data-question='List files matching "recipebook/*TRAIN*.md"' hidden>List guides</button>
       </div>
     </form>
     <div id="notice" role="alert" hidden></div>
@@ -64,6 +68,15 @@
         <div id="matches" aria-live="polite"></div>
       </section>
       <aside>
+        <div class="panel" id="actionPanel" hidden>
+          <div class="row"><h2>Action trace</h2><span class="id">Read only</span></div>
+          <p>Use double quotes for a phrase or filename pattern. For a line range, give the exact guide name. Use Project guides for broader questions.</p>
+          <div id="trace" aria-live="polite" hidden>
+            <div class="row"><strong id="route"></strong><span class="mono" id="score"></span></div>
+            <ol id="steps"></ol>
+            <p class="hint">The score measures preference for an action. A high score can still lead to the wrong passage. Check the source.</p>
+          </div>
+        </div>
         <div class="panel" id="exactNote" hidden>
           <h2>Exact text search</h2>
           <p>Matches are case-sensitive. Choose a guide to narrow the results, then open nearby lines to check the context.</p>

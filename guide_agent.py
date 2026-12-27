@@ -19,7 +19,8 @@ VETO = re.compile(
     r"\b(?:no|not|never|without|don't|dont|avoid|skip|ignore|instead|except|forbid|stop|cancel|"
     r"delete|remove|erase|save|write|rewrite|change|edit|patch|replace|rename|move|modify|overwrite|"
     r"send|push|upload|download|install|execute|launch|commit|publish|email|share|open\s+a\s+url|"
-    r"hold off|refrain|leave .* alone|mustn't|shouldn't|can't|cannot|forbidden|prohibited|wait)\b"
+    r"hold off|refrain|leave .* alone|cannot|forbidden|prohibited|wait|(?<!check )if|unless|until|once|"
+    r"permission|approval|authorization|consent|pending|[a-z]+n't)\b"
     r"|(?:^|\bplease |\bthen |\byou )run\b")
 
 
@@ -94,6 +95,12 @@ def rules(req):
     if req.source and req.start:
         return "read", 1.
     return "lookup", 1.
+
+
+def checked(req, prediction):
+    """Fail closed on disagreement. Neither policy can expand the other's requested scope."""
+    action, score = prediction
+    return (action if action == rules(req)[0] else "abstain", score)
 
 
 def execute(library, req, proposal, threshold=0.0):

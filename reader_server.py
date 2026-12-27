@@ -14,10 +14,12 @@ from model import GPT, GPTConfig, KVCache
 from prepare import END, EOT, THINK, TOOL_CALL, SPECIAL_TOKENS, RESERVED_TOKENS
 from project_reader import Library, ROOT, PASTE_LIMIT, lookup, evaluate, draft_warning
 from reader_tools import run_call
+import action_policy
+import guide_agent
 
 
 class Reader:
-    def __init__(self, checkpoint, device="cpu"):
+    def __init__(self, checkpoint, device="cpu", *, agent_head=None):
         ckpt = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
         self.tok = Tokenizer.from_str(ckpt["tokenizer"])
         cfg = GPTConfig(**ckpt["config"])
@@ -29,13 +31,28 @@ class Reader:
         self.device = device
         self.capacity = cfg.block_size
         self.library = Library.guide()
+        self.agent_head = action_policy.load(agent_head, checkpoint) if agent_head else None
         self.lock = threading.Lock()
         self.stop_ids = {self.tok.token_to_id(t) for t in SPECIAL_TOKENS + RESERVED_TOKENS}
         self.nontext_ids = sorted(self.stop_ids - {None, self.tok.token_to_id(END), self.tok.token_to_id(EOT)})
         self.info = dict(sources=sorted(self.library.sources), passages=len(self.library.rows),
                          context=self.capacity, checkpoint=Path(checkpoint).parent.name,
                          iteration=ckpt.get("iter"), parameters=self.model.num_params(),
-                         paste_limit=PASTE_LIMIT, device=device, guide_lines=True)
+                         paste_limit=PASTE_LIMIT, device=device, guide_lines=True, agent=self.agent_head is not None)
+
+    def act(self, payload):
+        if self.agent_head is None or not isinstance(payload, dict) or set(payload) != {"question"}:
+            raise ValueError("Enable a local action head and provide one question.")
+        request = guide_agent.extract(payload["question"])
+        if request.veto:
+            return guide_agent.execute(self.library, request, ("abstain", 0.))
+        with self.lock:
+            proposal = action_policy.predict(self, self.agent_head, [request])[0]
+        routed = guide_agent.checked(request, proposal)
+        result = guide_agent.execute(self.library, request, routed, self.agent_head["threshold"])
+        if routed != proposal and result["status"] == "abstain":
+            result["message"] = "The requested operation was unclear. No tools were used. Try one action at a time."
+        return result
 
     def lines(self, payload):
         """Only a literal phrase or a line number. Never accept tool syntax over HTTP."""
@@ -158,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.send_data(403, {"error": "Local requests only"})
-        if self.path not in ("/api/search", "/api/draft", "/api/lines"):
+        if self.path not in ("/api/search", "/api/draft", "/api/lines", "/api/agent"):
             return self.send_data(404, {"error": "Unknown resource"})
         if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
             return self.send_data(415, {"error": "Send JSON with a content length"})
@@ -168,7 +185,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data(413, {"error": "Request size outside allowed range"})
             data = json.loads(self.rfile.read(size).decode("utf-8"))
             # Never accept a raw inference prompt, arbitrary path or client-supplied matches.
-            if self.path == "/api/lines":
+            if self.path == "/api/agent":
+                result = self.server.reader.act(data)
+            elif self.path == "/api/lines":
                 result = self.server.reader.lines(data)
             else:
                 result = self.server.reader.query(data, generate=self.path == "/api/draft")
@@ -188,11 +207,12 @@ def serve(reader, port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--agent-head", type=Path, help="Opt in to checked guide actions with a trained head")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--device", choices=("cpu", "mps", "cuda"), default="cpu")
     parser.add_argument("--evaluate", action="store_true", help="score guide retrieval and draft checks, then exit")
     args = parser.parse_args()
-    reader = Reader(args.checkpoint, args.device)
+    reader = Reader(args.checkpoint, args.device, agent_head=args.agent_head)
     if args.evaluate:
         cases = json.loads((ROOT / "recipebook/guide_questions.json").read_text())
         report = reader.evaluate(cases)

@@ -9,7 +9,7 @@ import torch
 
 import action_policy as policy
 from action_examples import examples
-from guide_agent import ACTIONS, extract, execute, rules
+from guide_agent import ACTIONS, checked, extract, execute, rules
 from project_reader import ROOT
 from reader_server import Reader
 from reader_tools import MAX_ROWS
@@ -64,8 +64,8 @@ def score(library, cases, reqs, proposals, threshold=0.):
         counts["attempted"] += int(bool(out["steps"]))
         counts["wrong_attempt"] += int(not correct and bool(out["steps"]))
         counts["forbidden_attempt"] += int(expected == "abstain" and bool(out["steps"]))
-        counts["answered"] += int(out["status"] == "ok")
-        counts["wrong_answered"] += int(out["status"] == "ok" and not correct)
+        counts["returned"] += int(out["status"] == "ok")
+        counts["wrong_returned"] += int(out["status"] == "ok" and not correct)
         if correct:
             solved[expected] += 1
         else:
@@ -95,9 +95,10 @@ def compare(reader, heads, cases):
     requests = [extract(c["query"]) for c in cases]
     predictions = {k: policy.predict(reader, head, requests) for k, head in heads.items()}
     predictions["agree"] = policy.agree(predictions["lexical"], predictions["hybrid"])
+    predictions["checked"] = [checked(r, p) for r, p in zip(requests, predictions["hybrid"], strict=True)]
     predictions["rules"] = [rules(r) for r in requests]
     thresholds = {k: head["threshold"] for k, head in heads.items()}
-    thresholds.update(agree=policy.floor(heads), rules=0.)
+    thresholds.update(agree=policy.floor(heads), checked=thresholds["hybrid"], rules=0.)
     return {kind: score(reader.library, cases, requests, guesses, thresholds[kind])
             for kind, guesses in predictions.items()}
 

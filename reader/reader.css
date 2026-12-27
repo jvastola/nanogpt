@@ -24,7 +24,8 @@ button,select{border:0;border-radius:8px;background:transparent}
 button{font-size:14px;font-weight:560;padding:9px 14px;transition:background-color .15s}
 button:disabled{opacity:.55;cursor:default}
 button:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
-.tabs{background:#e8ede6;padding:4px;border-radius:11px;white-space:nowrap}
+.tabs{display:flex;flex-wrap:wrap;flex-shrink:0;max-width:100%;background:#e8ede6;padding:4px;border-radius:11px;white-space:nowrap}
+.tabs button{flex:auto}
 #exactNote p,article pre{margin-top:12px}
 article pre{color:var(--ink);line-height:1.7}
 @media(max-width:440px){.tabs button{padding:8px 7px;font-size:12px}}
@@ -35,7 +36,7 @@ button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #14382d20}
 input{border:0;outline:0;min-width:0;flex:1;color:var(--ink);font-size:17px}
 .primary{background:var(--green);color:white;padding:12px 18px}
 .primary:not(:disabled):hover{background:#084b3f}
-.primary span{padding-left:8px;font-size:16px}
+.primary [aria-hidden]{padding-left:8px;font-size:16px}
 .under{flex-wrap:wrap;gap:8px 12px;margin:13px 0;font-size:13px;color:var(--muted)}
 select{padding:6px 8px;border:1px solid var(--edge);background:white;font-size:13px}
 #source{max-width:236px;margin-right:9px}
@@ -83,6 +84,18 @@ article:first-child{border-top:3px solid var(--green)}
 article details{border-bottom:0;padding-bottom:0;color:var(--green)}
 article details p{margin-top:10px}
 article .quote{font:normal 20px/1.5 Georgia,serif;letter-spacing:-.1px;color:var(--ink);white-space:normal}
+#trace{border-top:1px solid var(--edge);padding-top:12px;margin-top:16px}
+#trace .row{margin-bottom:0}
+#steps{margin:8px 0 15px;padding-left:23px}
+#steps li{padding:4px 0 4px 5px;overflow-wrap:anywhere}
+#steps li::marker{color:var(--green);font-weight:600}
+#steps .mono{margin-top:3px}
+.agent-note{margin-bottom:14px;overflow-wrap:anywhere}
+.evidence{border-top:3px solid var(--green)}
+.evidence h3.path{margin:0;padding:3px 0;color:var(--green)}
+.evidence p+h3{border-top:1px solid var(--edge);padding-top:14px;margin-top:14px}
+.evidence p{display:grid;grid-template-columns:4ch minmax(0,1fr);gap:14px;padding-block:4px;font:13px/1.6 ui-monospace,Menlo,monospace}
+.evidence p span{color:var(--muted);text-align:right;user-select:none}
 #proposal{margin-top:20px;padding-top:16px;border-top:1px solid var(--edge)}
 #generated{margin:10px 0}
 blockquote{font-size:14px;border-left:3px solid var(--green);margin:10px 0 0;padding-left:12px;overflow-wrap:anywhere}
@@ -94,11 +107,12 @@ textarea{display:block;width:100%;resize:vertical;margin:10px 0;border:1px solid
 [hidden]{display:none!important}
 @media(max-width:820px){
   .layout{grid-template-columns:minmax(0,1fr);gap:12px}
+  .agent-view aside{grid-row:1}
   .intro{align-items:flex-start;flex-direction:column}
   .bar,main{padding-inline:18px}
   main{padding-top:30px}
   .search{padding:8px;gap:6px}
-  .search svg,.primary span{display:none}
+  .search svg,.primary [aria-hidden]{display:none}
   .search input{font-size:16px;padding:6px}
   .primary{padding:11px}
   .bar{height:58px}

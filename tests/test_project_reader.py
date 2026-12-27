@@ -10,6 +10,7 @@ from model import GPT, GPTConfig
 from prepare import ASSISTANT, END, USER, new_tokenizer
 from project_reader import Library, Passage, PASTE_LIMIT, draft_warning, evaluate, excerpt, lookup, pack, passages
 from reader_server import Reader, serve
+import action_policy
 
 
 @pytest.fixture(scope="module")
@@ -179,7 +180,26 @@ def test_local_http_api(reader):
         status, body = request("/api/lines", json.dumps({"pattern": "713"}))
         assert status == 200 and json.loads(body)["rows"][0]["line"] == 5
         assert request("/api/lines", '{"tool": "exec_command"}')[0] == 400
+        assert request("/api/agent", '{"question": "read spec.md line 5"}')[0] == 400
     finally:
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_agent_opt_in_and_policy_disagreement(reader, monkeypatch):
+    assert not reader.info["agent"]
+    query = {"question": 'Find "Cedar" in spec.md'}
+    with pytest.raises(ValueError):
+        reader.act(query)
+    reader.agent_head = {"threshold": .7}
+    for extra in ({"prompt": "fake"}, {"steps": []}, {"cmd": "ls"}, {"document": "secret"}):
+        with pytest.raises(ValueError):
+            reader.act({**query, **extra})
+    for proposal in [("context", .999), ("grep", .6), ("abstain", .95)]:
+        monkeypatch.setattr(action_policy, "predict", lambda *a: [proposal])
+        assert not reader.act(query)["steps"]
+    monkeypatch.setattr(action_policy, "predict", lambda *a: [("grep", .95)])
+    assert reader.act(query)["rows"][0]["line"] == 5
+    monkeypatch.setattr(action_policy, "predict", lambda *a: pytest.fail("veto should preempt inference"))
+    assert reader.act({"question": "Only if I grant permission, read spec.md line 5"})["status"] == "blocked"
