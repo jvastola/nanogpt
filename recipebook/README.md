@@ -5,6 +5,7 @@ Everything needed to keep improving the small models on the training Mac (the Ai
 | file | what |
 |---|---|
 | [M1_ULTRA.md](M1_ULTRA.md) | Practical use cases, priorities, calibration and matched trials on the 128 GB Mac Studio |
+| [SAMPLE_PACK.md](SAMPLE_PACK.md) | Generate, verify and sample 500 groups of four related training examples |
 | [AIR_EXPERIMENTS.md](AIR_EXPERIMENTS.md) | Reproducing the paired sampler screen, eight-stream tokenizer sweep and post-training retention checks |
 | [CAPABILITY_UPDATE.md](CAPABILITY_UPDATE.md) | Paired training runs, new transfer problems, ordinary chat regression and a runnable specialist |
 | [CURRICULUM.md](CURRICULUM.md) | Training-only skill checks, adaptive label allocation and length grouping at fixed update counts |

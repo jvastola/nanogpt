@@ -260,9 +260,11 @@ def main():
     ap.add_argument("--init", default="out/ckpt.pt", help="pretrained checkpoint to start from")
     ap.add_argument("--target", choices=TARGETS, default="answer")
     ap.add_argument("--mix", help="mixed graded-token shares, e.g. answer=40,replay=20,action=25,recovery=15")
-    ap.add_argument("--eval-mix", help="fixed validation shares across mixed trials (defaults to --mix)")
+    ap.add_argument("--eval-mix", help="fixed validation shares (defaults to explicit --mix or standard 60/25/15)")
     ap.add_argument("--examples", type=int, default=384, help="synthetic pool size per split before filtering")
     ap.add_argument("--practice", action="store_true", help="mix in training-only paired worlds and varied task lengths")
+    ap.add_argument("--sample-pack", help="verified sample_pack.py directory for mixed training only. "
+                    "Without --mix, use pack label shares and default to one pass.")
     ap.add_argument("--curriculum", choices=("uniform", "adaptive"),
                     help="budget labels across training-only skill levels, refreshed every eval interval")
     ap.add_argument("--labels-per-step", type=int, help="curriculum graded labels per update (default 128)")
@@ -301,6 +303,8 @@ def main():
     mixed = args.target == "mixed"
     if args.practice and not mixed:
         ap.error("--practice requires --target mixed")
+    if args.sample_pack and (not mixed or args.practice or args.curriculum):
+        ap.error("--sample-pack requires --target mixed without --practice or --curriculum")
     if args.labels_per_step is not None and (not args.curriculum or args.labels_per_step <= 0):
         ap.error("--labels-per-step requires --curriculum and a positive count")
     if args.bucket_updates and (not args.curriculum or args.soft_fraction is not None):
@@ -322,6 +326,8 @@ def main():
         except ValueError as error:
             ap.error(str(error))
         kinds = set(mix) | set(eval_mix)
+        if args.sample_pack and not set(mix) - {"replay"}:
+            ap.error("--sample-pack requires at least one synthetic training kind")
         if args.max_replay_regression is not None and (
             "replay" not in eval_mix or not math.isfinite(args.max_replay_regression) or args.max_replay_regression < 0
         ):
@@ -340,11 +346,20 @@ def main():
     sp = {t: tok.token_to_id(t) for t in SPECIAL_TOKENS}
     mixer = None
     pools = {}
+    sample_rows = None
     if mixed:
         if "action" in kinds and any(sp[t] is None for t in (TOOL_CALL, END_TOOL_CALL)):
             ap.error("action supervision requires tool markers")
+        if args.sample_pack:
+            from sample_pack import load_train
+            sample_rows, stats = load_train(args.sample_pack, tok, cfg.block_size)
+            args.sample_pack_sha256 = stats["sha256"]
+            if not args.mix:
+                # Keep validation on the standard mix unless --eval-mix overrides it.
+                mix = {k: v / stats["graded_tokens"] for k, v in stats["kind_tokens"].items()}
+                args.graded_tokens = args.graded_tokens or stats["graded_tokens"]
         pools = sft_mix.build_pools(tok, args.data, cfg.block_size, kinds, args.examples, args.data_seed,
-                                    practice=args.practice)
+                                    practice=args.practice, sample_rows=sample_rows)
         if args.curriculum:
             import curriculum
             worlds = curriculum.build_worlds(tok, cfg.block_size, pools, args.data_seed)

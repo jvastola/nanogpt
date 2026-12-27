@@ -17,6 +17,11 @@ paired examples, unfamiliar instructions, longer tool chains, retention and
 reward variation. Try the specialist with [sandbox_agent.py](sandbox_agent.py)
 using synthetic files you supply. It never runs shell commands.
 
+The [synthetic sample pack](recipebook/SAMPLE_PACK.md) adds 2,000 training
+episodes and 200 review episodes for evidence, tool recovery, Python repairs,
+Seraph geometry and compute planning. Build it locally with the checkpoint's
+tokenizer. Training uses it only when you pass `--sample-pack`.
+
 The [curriculum experiment](recipebook/CURRICULUM.md) checks a checkpoint
 on separate training problems, then allocates a fixed number of labels to
 each update. [Run the comparison](recipebook/curriculum.sh) to measure

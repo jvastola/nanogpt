@@ -13,6 +13,10 @@ pays for itself on held-out work. Keep the [Air base](AIR_EXPERIMENTS.md)
 for ordinary chat prediction and [practice specialist](CAPABILITY_UPDATE.md)
 for simulated tasks. Neither is a validated autonomous coding agent.
 
+The [synthetic sample pack](SAMPLE_PACK.md) supplies practice for the
+first two priorities, including missing files and cited project notes.
+Measure transfer on Small before spending an Ultra run on the mix.
+
 ## Where the next hour of work goes
 
 | Priority | Reason | Next controlled change | How to decide |

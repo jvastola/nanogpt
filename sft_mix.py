@@ -90,8 +90,10 @@ def encode_row(tok, row, block_size):
     return Row(np.asarray(prefix + target, dtype=np.uint16), len(prefix))
 
 
-def build_pools(tok, data, block_size, kinds, count, seed, *, practice=False):
+def build_pools(tok, data, block_size, kinds, count, seed, *, practice=False, sample_rows=None):
     """Check duplicate prompts across both splits after tokenization. Never read the test split."""
+    if practice and sample_rows is not None:
+        raise ValueError("Choose either practice or a sample pack")
     pools = {}
     seen = set()
     for split in ("val", "train"):
@@ -99,7 +101,9 @@ def build_pools(tok, data, block_size, kinds, count, seed, *, practice=False):
         if kinds - {"replay"}:
             from verified_tasks import examples
 
-            if practice and split == "train":
+            if sample_rows is not None and split == "train":
+                synthetic = sample_rows
+            elif practice and split == "train":
                 from practice import examples as practice_examples
                 synthetic = practice_examples(count, seed)
             else:
