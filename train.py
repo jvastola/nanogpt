@@ -3,6 +3,7 @@
     uv run python train.py                      # default "small" preset
     uv run python train.py --preset tiny        # ~5 min smoke run
     uv run python train.py --resume             # continue from out/ckpt.pt
+    uv run python train.py --extend-context-from out/ckpt.pt --block-size 512 --out out-512
 """
 
 from __future__ import annotations
@@ -284,7 +285,7 @@ def lr_at(it: int, args) -> float:
     return args.min_lr + 0.5 * (args.lr - args.min_lr) * (1 + math.cos(math.pi * progress))
 
 
-def parse_args(argv=None, inherited=None):
+def parse_args(argv=None, inherited=None, *, context_config=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--preset", choices=PRESETS, default="small")
     ap.add_argument("--data", default="data")
@@ -323,6 +324,9 @@ def parse_args(argv=None, inherited=None):
     restart = ap.add_mutually_exclusive_group()
     restart.add_argument("--resume", action="store_true", help="extend best checkpoint with a fresh schedule")
     restart.add_argument("--branch-from", help="restore an exact step, schedule and sampler from a branch or latest.pt")
+    restart.add_argument("--extend-context-from", metavar="CHECKPOINT",
+                         help="initialize from model weights at a larger --block-size in a fresh --out. "
+                              "Start optimizer, schedule and sampling at step zero.")
     ap.add_argument("--branch-at", type=int, help="write branch-STEP.pt before this update and keep training")
     ap.add_argument("--save-every", type=int, default=0, help="overwrite latest.pt every N updates and at finish")
     # --- ablation knobs (see optim.py, model.py, hypotheses.md); defaults = the original recipe
@@ -363,13 +367,37 @@ def parse_args(argv=None, inherited=None):
                          "(roles: other, user, assistant, tool_call, tool_result; eval loss stays unweighted)")
     ap.add_argument("--seed", type=int, default=1337)
     # Apply the recipe as defaults, then parse explicit overrides (including zero).
+    restart_fields = {"out", "branch_at", "branch_from", "resume", "extend_context_from"}
     if inherited is not None:
         ap.set_defaults(**{k: v for k, v in inherited.items()
-                           if k not in {"out", "branch_at", "branch_from", "resume"}})
+                           if k not in restart_fields})
         ap.set_defaults(out=None)
-    elif ap.parse_args(argv).recipe == "nanochat-muon":
-        ap.set_defaults(**MUON_RECIPE)
+    else:
+        flags = ap.parse_args(argv)
+        if flags.extend_context_from is not None:
+            if not flags.extend_context_from or flags.block_size is None:
+                ap.error("--extend-context-from needs a checkpoint and an explicit --block-size")
+            ap.set_defaults(out=None)
+        if flags.recipe == "nanochat-muon":
+            ap.set_defaults(**MUON_RECIPE)
+    if context_config is not None:
+        # A recipe can supply optimizer defaults, but the architecture comes from the weights.
+        architecture = asdict(context_config)
+        architecture.pop("vocab_size")
+        previous = architecture.pop("block_size")
+        architecture["parallel_residual"] = architecture.pop("parallel")
+        ap.set_defaults(**architecture)
     args = ap.parse_args(argv)
+    if args.extend_context_from:
+        if not args.out:
+            ap.error("--extend-context-from requires a fresh --out")
+        if context_config is None:
+            return args  # validate dimensions after reading the checkpoint config
+        if args.block_size <= previous:
+            ap.error(f"--block-size must exceed the source context of {previous}")
+        changed = [k for k, v in architecture.items() if getattr(args, k) != v]
+        if changed:
+            ap.error(f"context extension cannot change model settings: {changed}")
     L, H, E, T, B, iters = PRESETS[args.preset]
     for key, default in zip(("n_layer", "n_head", "n_embd", "block_size", "batch_size", "max_iters"),
                             (L, H, E, T, B, iters)):
@@ -378,8 +406,8 @@ def parse_args(argv=None, inherited=None):
     if inherited is None and args.branch_from:
         return args  # validate after inheriting the original resolved configuration
     if inherited is not None:
-        allowed = {"out", "branch_at", "branch_from", "resume", "mix", "save_every",
-                   "eval_every", "eval_iters", "fixed_windows", "target_bpc", "data", "device"}
+        allowed = restart_fields | {"mix", "save_every", "eval_every", "eval_iters", "fixed_windows",
+                                    "target_bpc", "data", "device"}
         changed = [k for k, v in inherited.items() if k not in allowed and getattr(args, k) != v]
         if changed:
             ap.error(f"branch would change training settings: {changed}")
@@ -414,6 +442,27 @@ def parse_args(argv=None, inherited=None):
     return args
 
 
+def _context_source(args):
+    """Validate an independent continuation before creating or writing any run files."""
+    from tokenizers import Tokenizer
+
+    if Path(args.out).exists():
+        raise SystemExit("--extend-context-from requires a new output directory")
+    checkpoint = torch.load(args.extend_context_from, map_location="cpu", weights_only=True, mmap=True)
+    if not {"model", "config", "tokenizer"} <= checkpoint.keys() or not checkpoint["tokenizer"]:
+        raise SystemExit("context extension needs a model, config and embedded tokenizer")
+    if not {"vocab_size", "block_size", "n_layer", "n_head", "n_embd"} <= checkpoint["config"].keys():
+        raise SystemExit("source checkpoint is missing core model configuration")
+    cfg = GPTConfig(**checkpoint["config"])
+    data = Path(args.data)
+    tokenizer = (data / "tokenizer.json").read_text()
+    if json.loads(checkpoint["tokenizer"]) != json.loads(tokenizer):
+        raise SystemExit("checkpoint tokenizer differs from training data")
+    if Tokenizer.from_str(tokenizer).get_vocab_size() != cfg.vocab_size:
+        raise SystemExit("checkpoint vocabulary differs from tokenizer")
+    return cfg, checkpoint["model"], checkpoint.get("iter"), tokenizer
+
+
 def main(argv=None):
     start_time = time.perf_counter()
     args = parse_args(argv)
@@ -423,6 +472,10 @@ def main(argv=None):
         if "sampler" not in branch:
             raise SystemExit("--branch-from requires branch-STEP.pt or latest.pt, not the best model")
         args = parse_args(argv, branch["args"])
+    elif args.extend_context_from:
+        source_cfg, weights, source_iter, tokenizer_json = _context_source(args)
+        args = parse_args(argv, context_config=source_cfg)
+        args.context_source = dict(block_size=source_cfg.block_size, iter=source_iter)
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -430,7 +483,8 @@ def main(argv=None):
     validate_precision(device, args.precision)
     if branch and branch["device"] != device:
         raise SystemExit("replay requires the original device type")
-    os.makedirs(args.out, exist_ok=True)
+    if not args.extend_context_from:
+        os.makedirs(args.out, exist_ok=True)
     meta = json.load(open(os.path.join(args.data, "meta.json")))
     ckpt_path = os.path.join(args.out, "ckpt.pt")
 
@@ -457,7 +511,14 @@ def main(argv=None):
             embed_bottleneck=args.embed_bottleneck, backout=args.backout, ln_scale=args.ln_scale,
             embed_norm=args.embed_norm, z_loss=args.z_loss, input_skip=args.input_skip,
         )
+        if args.extend_context_from and cfg.vocab_size != source_cfg.vocab_size:
+            raise SystemExit("training metadata vocabulary differs from source checkpoint")
         model = GPT(cfg)
+        if args.extend_context_from:
+            # RoPE tables are nonpersistent buffers. GPT(cfg) rebuilt them at the new length.
+            model.load_state_dict(weights, strict=True)
+            del weights
+            print(f"extending context {source_cfg.block_size} -> {cfg.block_size}, fresh optimizer at step 0")
     model.to(device)
     import optim
 
@@ -489,6 +550,12 @@ def main(argv=None):
                       tok=_Tok.from_file(os.path.join(args.data, "tokenizer.json")) if role_w else None,
                       seed=args.seed, sampling=args.sampling, agent_windows=args.agent_windows,
                       chat_aligned=args.chat_aligned, observation_weight=args.observation_weight)
+    if args.extend_context_from:
+        for (split, group), ids in batches.data.items():
+            if meta.get("groups") and Path(ids.filename).name != f"{split}_{group}.bin":
+                raise SystemExit(f"missing {split}_{group}.bin for context continuation")
+            if int(ids.max()) >= cfg.vocab_size:
+                raise SystemExit(f"token outside source vocabulary in {split}/{group}")
     cpt = chars_per_token(args.data, mix)
     print("chars/token per stream: " + ", ".join(f"{g} {c:.2f}" for g, c in cpt.items()))
     tokens_per_iter = args.batch_size * cfg.block_size * args.grad_accum
@@ -498,7 +565,8 @@ def main(argv=None):
     for g, w in mix.items():
         n = len(batches.data["train", g])
         print(f"  {g:5s} weight {w:.2f}  train tokens {n:,}  epochs≈{total * w / n:.2f}")
-    tokenizer_json = open(os.path.join(args.data, "tokenizer.json")).read()
+    if not args.extend_context_from:
+        tokenizer_json = (Path(args.data) / "tokenizer.json").read_text()
     signature = run_state.data_signature(batches, tokenizer_json)
     if branch and (signature != branch["data_signature"] or branch["numpy"] != np.__version__):
         raise SystemExit("dataset, tokenizer or NumPy version changed since branch creation")
@@ -508,6 +576,8 @@ def main(argv=None):
         raise SystemExit("checkpoint tokenizer differs from training data")
     run = dict(run_state.environment(), device=device, args=vars(args), config=asdict(cfg), mix=mix,
                target_mix=target_mix, data_signature=signature, start_iter=start_iter, tokens_per_iter=tokens_per_iter)
+    if args.extend_context_from:
+        Path(args.out).mkdir(parents=True, exist_ok=False)
     run_state.atomic_save(Path(args.out) / "run.json", run)
 
     log = open(os.path.join(args.out, "log.csv"), "a", newline="")
